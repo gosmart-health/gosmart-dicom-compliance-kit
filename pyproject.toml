@@ -1,0 +1,47 @@
+[project]
+name = "gosmart-dicom-compliance-kit"
+version = "0.1.0"
+description = "GoSmart DICOM Compliance Kit (gosmart-dck)"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.165.2",
+    "uvicorn>=0.55.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gosmart_dck"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.5",
+]
+docs = [
+    "zensical>=0.1.3",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+src = ["src", "."]
+extend-exclude = ["notebooks", "skills", "**/*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "W",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["gosmart_dck", "tests"]
