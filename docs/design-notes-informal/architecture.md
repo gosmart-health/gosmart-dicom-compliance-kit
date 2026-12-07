@@ -85,17 +85,17 @@ flowchart LR
 
 ### 2.1 Planned Package Decomposition (`src/gosmart_dck/`)
 
-| Subpackage / Module | Responsibility |
-| :--- | :--- |
-| `gosmart_dck.core.config` | `pydantic-settings` `Settings` (`GOSMART_DCK_` prefix) resolving `.env`, runtime paths, cache, PHI redaction, and logging settings. |
-| `gosmart_dck.core.logging` | GoSmart-standard `structlog` + stdlib `ProcessorFormatter` pipeline with 7-day `TimedRotatingFileHandler` JSONL output and `contextvars` binding. |
-| `gosmart_dck.core.phi` | DICOM PS3.15 confidentiality tag set & VR-based value masking utilities for CSV reports and log sanitization. |
-| `gosmart_dck.dictionary` | `DictionaryClient` `Protocol`, `HttpDictionaryClient` (`httpx`), `InMemoryDictionaryCache` (LRU + TTL), and Mock implementations for unit tests. |
-| `gosmart_dck.pipeline` | Orchestrator and deterministic validators: `part10_validator`, `iod_validator`, `condition_evaluator`, `element_validator`, and `pixel_gate` (`ImageQualityGate`). |
-| `gosmart_dck.reporting` | Pydantic v2 summary models, atomic CSV writers (`iod`, `elements`, `pixels`), and local TTL report store/sweeper. |
-| `gosmart_dck.jobs` | Asynchronous local directory/series batch execution coordinator, job state tracking, and series-level result aggregation. |
-| `gosmart_dck.api` | Mountable FastAPI `APIRouter`, request/response schemas, local path sandboxing, and report download endpoints (inbound AuthN/AuthZ delegated to LiteSpeed/Nginx reverse proxy). |
-| `gosmart_dck.main` | Standalone FastAPI application entrypoint (`setup_logging()`, non-clinical/non-public/PHI startup warning banner, router registration, TTL cleanup lifespan task). |
+The repository mirrors the peer **GoSmart Graphite** six-subpackage architecture:
+
+| Subpackage | Module(s) | Responsibility |
+| :--- | :--- | :--- |
+| `gosmart_dck.core` | `config.py`, `logging.py`, `phi.py`, `exceptions.py`, `disclaimers.py` | Frozen `pydantic-settings` `Settings` (`GOSMART_DCK_` prefix), GoSmart-standard `structlog` + 7-day `TimedRotatingFileHandler` JSONL logging with zero-PHI scrubbing, PS3.15 `PhiRedactor`, domain exceptions, and operational disclaimers. |
+| `gosmart_dck.model` | `dictionary.py`, `validation.py`, `pixel.py`, `job.py`, `health.py` | Cross-thread immutable Pydantic v2 domain DTOs (`ConfigDict(frozen=True)`, read-only NumPy pixel buffers) for Dictionary contracts, 4-stage compliance outputs, batch job snapshots, and health responses. |
+| `gosmart_dck.service` | `dictionary_protocol.py`, `dictionary_service.py`, `part10_service.py`, `condition_service.py`, `iod_service.py`, `element_service.py`, `pixel_gate_service.py`, `report_service.py`, `path_sandbox_service.py`, `compliance_service.py`, `batch_job_service.py` | `DictionaryClient` `Protocol` + HTTP/Cache/Mock adapters, 4-stage deterministic validators, `ImageQualityGateService` & series aggregator, atomic CSV writers & TTL report store, path sandboxing, `ComplianceValidator` SDK facade, and batch job coordinator. |
+| `gosmart_dck.actor` | Pykka background actors | Asynchronous batch validation workers and periodic TTL report sweeper actors. |
+| `gosmart_dck.api` | FastAPI `APIRouter` & endpoint modules | REST endpoints (`/health`, `/api/v1/validations/*`, `/api/v1/reports/*`); inbound AuthN/AuthZ/TLS delegated externally to LiteSpeed or Nginx reverse proxy. |
+| `gosmart_dck.cli` | Typer + Rich CLI modules | Local developer/QA command-line utilities. |
+| `gosmart_dck.main` | `main.py` | Standalone FastAPI application entrypoint (`setup_logging()`, non-clinical/non-public/PHI startup warning banner, router registration, TTL cleanup lifespan task). |
 
 ---
 
