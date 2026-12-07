@@ -39,17 +39,20 @@
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | **`python`** | `>=3.14` | PSF-2.0 | Locked | Core runtime interpreter | Use patched Python 3.14+ builds; CI tests enforce compatibility. |
 | **`fastapi`** | `>=0.165.2` | MIT | Locked (`pyproject.toml`) | REST API framework & OpenAPI 3.x schema generation | Enforce Pydantic v2 request validation and upload size ceilings (`REQ-SEC-002`). |
-| **`pydantic`** | `>=2.x` *(via FastAPI)* | MIT | Locked (`uv.lock`) | Domain DTO validation & `SecretStr` credential masking | Strict schema validation across SDK and REST boundaries (`REQ-FUN-017`). |
-| **`uvicorn`** | `>=0.55.0` | BSD-3-Clause | Locked (`pyproject.toml`) | ASGI HTTP server | Bind to `127.0.0.1` by default; front with **LiteSpeed** or **Nginx** when proxied internally (`REQ-SEC-001`, `REQ-SEC-005`). |
+| **`pydantic`** | `>=2.14.4` | MIT | Locked (`pyproject.toml`) | Domain DTO validation & `SecretStr` credential masking | Strict schema validation across SDK and REST boundaries (`REQ-FUN-017`). |
+| **`pydantic-settings`** | `>=2.16.3` | MIT | Locked (`pyproject.toml`) | `GOSMART_DCK_*` environment & `.env` configuration loader | Validated startup settings (`REQ-FUN-017`). |
+| **`uvicorn[standard]`** | `>=0.55.0` | BSD-3-Clause | Locked (`pyproject.toml`) | ASGI HTTP server with standard performance extras | Bind to `127.0.0.1` by default; front with **LiteSpeed** or **Nginx** when proxied internally (`REQ-SEC-001`, `REQ-SEC-005`). |
+| **`python-multipart`** | `>=0.0.33` | Apache-2.0 | Locked (`pyproject.toml`) | Multipart DICOM file stream upload parsing in FastAPI | Enforce `GOSMART_DCK_MAX_UPLOAD_MB` ceiling prior to full buffering (`REQ-SEC-002`). |
+| **`httpx`** | `>=0.28.1` | BSD-3-Clause | Locked (`pyproject.toml`) | Outbound REST client for GoSmart Dictionary Service | Configure explicit `10.0`s timeout and bounded retries (`REQ-INT-003`). |
+| **`pykka`** | `>=4.5.0` | Apache-2.0 | Locked (`pyproject.toml`) | Actor-based concurrency coordination (`gosmart_dck.actor`) | Isolate actor lifecycles and supervise batch validation tasks without mutating shared global state (`REQ-PERF-003`). |
+| **`pydicom`** | `>=3.0.2` | MIT | Locked (`pyproject.toml`) | DICOM Part-10 header, sequence, and pixel dataset parsing | Open files read-only; trap malformed tag/EOF exceptions (`REQ-PERF-004`, `REQ-SEC-007`). |
 | **`numpy`** | `>=2.5.5` | BSD-3-Clause | Locked (`pyproject.toml`) | Vectorized `ImageQualityGate` signal & FFT computation | Release per-frame arrays post-evaluation to cap memory (`REQ-PERF-003`). |
-| **`pydantic-settings`** | `>=2.16.0` | MIT | Planned v1 Runtime | `GOSMART_DCK_*` environment & `.env` configuration loader | Validated startup settings (`REQ-FUN-017`). |
-| **`structlog`** | `>=26.1.0` | MIT / Apache-2.0 | Planned v1 Runtime | Structured JSONL & console logging with `contextvars` | Enforce zero-PHI processor/call-site discipline and 7-day `TimedRotatingFileHandler` (`REQ-FUN-015`, `REQ-FUN-016`, `REQ-SEC-004`). |
-| **`pydicom`** | `>=3.0.0` | MIT | Planned v1 Runtime | DICOM Part-10 header, sequence, and pixel dataset parsing | Open files read-only; trap malformed tag/EOF exceptions (`REQ-PERF-004`, `REQ-SEC-007`). |
-| **`pylibjpeg` / `pillow` plugins** | Latest compatible | MIT / HPND | Planned v1 Runtime | Local decompression of RLE, JPEG, JPEG-LS, JPEG 2000, HTJ2K bitstreams | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
-| **`httpx`** | `>=0.28.0` | BSD-3-Clause | Planned v1 Runtime | Outbound REST client for GoSmart Dictionary Service | Configure explicit `10.0`s timeout and bounded retries (`REQ-INT-003`). |
-| **`python-multipart`** | `>=0.0.20` | Apache-2.0 | Planned v1 Runtime | Multipart DICOM file stream upload parsing in FastAPI | Enforce `GOSMART_DCK_MAX_UPLOAD_MB` ceiling prior to full buffering (`REQ-SEC-002`). |
+| **`structlog`** | `>=26.1.0` | MIT / Apache-2.0 | Locked (`pyproject.toml`) | Structured JSONL & console logging with `contextvars` | Enforce zero-PHI processor/call-site discipline and 7-day `TimedRotatingFileHandler` (`REQ-FUN-015`, `REQ-FUN-016`, `REQ-SEC-004`). |
+| **`typer`** | `>=0.29.1` | MIT | Locked (`pyproject.toml`) | Command-line interface framework (`gosmart_dck.cli`) | Strict CLI argument validation and read-only source file handling. |
+| **`rich`** | `>=15.0.0` | MIT | Locked (`pyproject.toml`) | Formatted terminal rendering for CLI and dev console logs | Ensure console output respects `REDACT_PHI` and zero-PHI logging rules (`REQ-SEC-003`, `REQ-SEC-004`). |
+| **`pylibjpeg` / `pillow` plugins** | Latest compatible | MIT / HPND | Planned v1 Runtime (Stage 4) | Local decompression of RLE, JPEG, JPEG-LS, JPEG 2000, HTJ2K bitstreams | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
 
-*(Development-only tools `pytest>=9.2.0`, `ruff>=0.17.5`, and `zensical>=0.1.3` are isolated in `dev`/`docs` dependency groups and excluded from runtime wheel artifacts.)*
+*(Development-only tools `pytest>=9.2.0`, `ruff>=0.17.5`, `pyrefly>=0.60.0`, `cyclonedx-bom>=8.0.1`, `pip-audit>=2.7.0`, and `zensical>=0.1.3` are isolated in `dev`/`docs` dependency groups and excluded from runtime wheel artifacts and runtime CycloneDX SBOMs.)*
 
 ---
 
@@ -60,9 +63,10 @@
 2. **Zero-PHI 7-Day Rotating Logs (`REQ-SEC-004`, `REQ-FUN-016`):** Application logs record only operational correlation IDs, SOP Class UIDs, frame metrics, and error codes, auto-rotating weekly (`LOG_ROTATION_DAYS=7`, `LOG_BACKUP_COUNT=8`).
 3. **Ephemeral Report Retention (`REQ-FUN-014`):** Generated CSV folders expire automatically after `GOSMART_DCK_REPORT_TTL_SEC` (`24` hours default) or immediately via `DELETE /api/v1/reports/{run_id}`.
 
-### 3.2 Deterministic Dependency Locking & CVE Governance
-- **Lockfile Integrity:** All direct and transitive dependencies are pinned with cryptographic hashes in [`uv.lock`](../../uv.lock) and installed reproducibly via `uv sync --locked`.
-- **Vulnerability Monitoring:** Dependencies are audited via GitHub Dependabot / Security Advisories and `uv` / `pip-audit` checks during CI; critical or high CVEs affecting `fastapi`, `uvicorn`, `pydicom`, `httpx`, `numpy`, or native codec wheels trigger lockfile upgrades and full unit regression verification before release.
+### 3.2 Deterministic Dependency Locking, Automated CycloneDX SBOM & CVE Governance
+- **Lockfile Integrity:** All direct and transitive dependencies are pinned with cryptographic hashes in [`uv.lock`](../../uv.lock) and installed reproducibly via `uv sync --locked` (verified in CI with `uv lock --check`).
+- **Automated CI/CD CycloneDX SBOM:** Every CI run in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) provisions an isolated runtime-only virtual environment (`uv sync --locked --no-dev`), generates a schema-validated CycloneDX JSON SBOM via `cyclonedx-py environment --pyproject pyproject.toml --output-format JSON -o sbom-cyclonedx.json`, and publishes `sbom-cyclonedx.json` as a build artifact.
+- **Vulnerability Monitoring:** CI runs `pip-audit` against frozen runtime requirements exported from `uv.lock`, supplemented by GitHub Dependabot / Security Advisories; critical or high CVEs affecting runtime dependencies trigger lockfile upgrades and full unit regression verification before release.
 
 ---
 

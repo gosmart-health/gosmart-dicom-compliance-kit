@@ -8,8 +8,17 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.2",
+    "httpx>=0.28.1",
     "numpy>=2.5.5",
-    "uvicorn>=0.55.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pydicom>=3.0.2",
+    "pykka>=4.5.0",
+    "python-multipart>=0.0.33",
+    "rich>=15.0.0",
+    "structlog>=26.1.0",
+    "typer>=0.29.1",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 [tool.pytest.ini_options]
@@ -25,6 +34,9 @@ packages = ["src/gosmart_dck"]
 
 [dependency-groups]
 dev = [
+    "cyclonedx-bom>=8.0.1",
+    "pip-audit>=2.7.0",
+    "pyrefly>=0.60.0",
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]

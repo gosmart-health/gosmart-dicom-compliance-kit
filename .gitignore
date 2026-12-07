@@ -58,6 +58,7 @@ storage/
 .env
 .envrc
 .venv
+.venv-runtime/
 env/
 venv/
 ENV/
@@ -78,6 +79,10 @@ dmypy.json
 
 # Ruff
 .ruff_cache/
+
+# Generated SBOM & audit exports
+sbom-cyclonedx.json
+requirements.runtime.txt
 
 # Temporary / local artifacts
 tempCodeRunnerFile.py

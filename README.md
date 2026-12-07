@@ -3,7 +3,7 @@
 > # PROJECT UNDER DEVELOPMENT
 > Please look in the `dev` branch for work in progress.
 
-A Python development toolkit and service for DICOM compliance validation and image quality verification, built with **Python 3.14** and **FastAPI**, integrating with the GoSmart Dictionary Service REST APIs.
+A Python development toolkit and service for DICOM compliance validation and image quality verification, built with **Python 3.14**, **FastAPI**, **Pykka**, **`pydicom`**, **NumPy**, and **`structlog`**, integrating with the GoSmart Dictionary Service REST APIs.
 
 > [!WARNING]
 > **Development Tool Only — Not Intended for Clinical Production or Public Network Exposure**
@@ -49,15 +49,32 @@ uv run uvicorn gosmart_dck.main:app --reload
 
 ## Development & Repository Reference
 
-### Tests & Linting Gates
+### Tests, Type Checking & Linting Gates
 
 ```bash
 # Self-contained unit tests
 uv run pytest tests/unit --verbose
 
-# Code quality checks
+# Code quality and static type checks
 uv run ruff check .
 uv run ruff format --check .
+uv run pyrefly check
+```
+
+### Runtime CycloneDX SBOM & Vulnerability Audit
+
+CI automatically generates a CycloneDX runtime SBOM (`sbom-cyclonedx.json`) and runs `pip-audit` via [`.github/workflows/ci.yml`](./.github/workflows/ci.yml). To run these locally:
+
+```bash
+# Generate a runtime-only CycloneDX JSON SBOM
+UV_PROJECT_ENVIRONMENT=.venv-runtime uv sync --locked --no-dev
+uv run cyclonedx-py environment --pyproject pyproject.toml --output-format JSON -o sbom-cyclonedx.json .venv-runtime
+rm -rf .venv-runtime
+
+# Audit locked runtime dependencies for known CVEs
+uv export --frozen --no-dev --no-emit-project -o requirements.runtime.txt
+uv run pip-audit -r requirements.runtime.txt --disable-pip --no-deps
+rm -f requirements.runtime.txt
 ```
 
 ### In-Repo Engineering & Regulatory Resources
