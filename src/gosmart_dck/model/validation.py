@@ -1,0 +1,209 @@
+"""Immutable domain DTOs for the 4-stage DICOM compliance validation pipeline."""
+
+from datetime import datetime
+from enum import StrEnum
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from gosmart_dck.model.pixel import FrameAssessment, QualityGateSummary
+
+
+class ComplianceStatus(StrEnum):
+    """Compliance outcome status emitted across IOD and Data Element checks."""
+
+    PASS = "PASS"
+    FAIL = "FAIL"
+    WARN = "WARN"
+    CONDITIONAL_UNVERIFIED = "CONDITIONAL_UNVERIFIED"
+
+
+class ConditionType(StrEnum):
+    """Type of condition attached to a conditional Module, Macro, or Element."""
+
+    NONE = "NONE"
+    STRUCTURED = "STRUCTURED"
+    PROSE = "PROSE"
+
+
+class ConditionEval(StrEnum):
+    """Evaluation outcome for a conditional Module, Macro, or Element."""
+
+    NA = "NA"
+    MET = "MET"
+    NOT_MET = "NOT_MET"
+    CONDITIONAL_UNVERIFIED = "CONDITIONAL_UNVERIFIED"
+
+
+class ContainerType(StrEnum):
+    """Structural container category inside a DICOM Composite IOD."""
+
+    MODULE = "MODULE"
+    FUNC_GROUP_MACRO = "FUNC_GROUP_MACRO"
+    MACRO = "MACRO"
+
+
+class RequirementType(StrEnum):
+    """DICOM PS3.5 attribute requirement type and diagnostic classifications."""
+
+    TYPE_1 = "1"
+    TYPE_1C = "1C"
+    TYPE_2 = "2"
+    TYPE_2C = "2C"
+    TYPE_3 = "3"
+    PRIVATE = "PRIVATE"
+    UNEXPECTED = "UNEXPECTED"
+
+
+class ValidationOptions(BaseModel):
+    """Per-request execution options for single-file and batch validation runs."""
+
+    model_config = ConfigDict(frozen=True)
+
+    redact_phi: bool = True
+    write_csv_reports: bool = True
+    evaluate_pixels: bool = True
+    recursive: bool = True
+    run_id: str | None = None
+
+
+class Part10Finding(BaseModel):
+    """Single Stage 1 DICOM Part-10 framing or meta-header finding."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    severity: ComplianceStatus
+    detail: str
+    tag: str | None = None
+
+
+class Part10Assessment(BaseModel):
+    """Aggregated Stage 1 Part-10 file structure assessment."""
+
+    model_config = ConfigDict(frozen=True)
+
+    valid: bool
+    has_preamble: bool = False
+    has_dicm_magic: bool = False
+    transfer_syntax_uid: str | None = None
+    media_storage_sop_class_uid: str | None = None
+    media_storage_sop_instance_uid: str | None = None
+    findings: tuple[Part10Finding, ...] = ()
+
+
+class IodAssessment(BaseModel):
+    """Stage 2 Module, Functional Group Macro, or Attribute Macro compliance row."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    instance_uid: str
+    series_uid: str = ""
+    file_name: str = ""
+    sop_class_uid: str = ""
+    ciod_name: str = ""
+    information_entity: str = ""
+    container_type: ContainerType = ContainerType.MODULE
+    container_name: str
+    usage: str
+    condition_type: ConditionType = ConditionType.NONE
+    condition_statement: str | None = None
+    condition_eval: ConditionEval = ConditionEval.NA
+    present: bool = False
+    compliance_status: ComplianceStatus = ComplianceStatus.PASS
+    finding_detail: str = ""
+
+
+class ElementAssessment(BaseModel):
+    """Stage 3 Data Element compliance row."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    instance_uid: str
+    module_or_macro: str = ""
+    attribute_path: str
+    tag: str
+    keyword: str = ""
+    is_private: bool = False
+    requirement_type: RequirementType = RequirementType.TYPE_3
+    condition_eval: ConditionEval = ConditionEval.NA
+    present: bool = False
+    expected_vr: str = ""
+    actual_vr: str = ""
+    expected_vm: str = ""
+    actual_vm: int | None = None
+    value_byte_length: int | None = None
+    display_value: str | None = None
+    phi_redacted: bool = False
+    compliance_status: ComplianceStatus = ComplianceStatus.PASS
+    error_codes: tuple[str, ...] = ()
+    finding_detail: str = ""
+
+
+class ReportArtifactPaths(BaseModel):
+    """Local filesystem paths for generated CSV compliance reports."""
+
+    model_config = ConfigDict(frozen=True)
+
+    report_dir: Path
+    iod_csv_path: Path
+    element_csv_path: Path
+    pixel_csv_path: Path
+
+
+class ReportUrls(BaseModel):
+    """Relative REST download URLs for generated CSV compliance reports."""
+
+    model_config = ConfigDict(frozen=True)
+
+    iod_csv: str
+    element_csv: str
+    pixel_csv: str
+
+
+class FileValidationResult(BaseModel):
+    """End-to-end 4-stage compliance validation result for a single DICOM instance."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    created_at: datetime
+    expires_at: datetime | None = None
+    file_name: str = ""
+    sop_class_uid: str = ""
+    sop_instance_uid: str = ""
+    series_instance_uid: str = ""
+    dictionary_version: str = "unknown"
+    phi_redacted: bool = True
+    part10: Part10Assessment
+    iod_assessments: tuple[IodAssessment, ...] = ()
+    element_assessments: tuple[ElementAssessment, ...] = ()
+    frame_assessments: tuple[FrameAssessment, ...] = ()
+    quality_gate_summary: QualityGateSummary = Field(default_factory=QualityGateSummary)
+    report_paths: ReportArtifactPaths | None = None
+    report_urls: ReportUrls | None = None
+
+
+class BatchValidationResult(BaseModel):
+    """Aggregated compliance validation result across a multi-file or series batch run."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    created_at: datetime
+    expires_at: datetime | None = None
+    dictionary_version: str = "unknown"
+    phi_redacted: bool = True
+    instances_evaluated: int = Field(default=0, ge=0)
+    part10_valid_count: int = Field(default=0, ge=0)
+    iod_pass_count: int = Field(default=0, ge=0)
+    iod_fail_count: int = Field(default=0, ge=0)
+    conditional_unverified_count: int = Field(default=0, ge=0)
+    element_fail_count: int = Field(default=0, ge=0)
+    element_warn_count: int = Field(default=0, ge=0)
+    file_results: tuple[FileValidationResult, ...] = ()
+    quality_gate_summary: QualityGateSummary = Field(default_factory=QualityGateSummary)
+    report_paths: ReportArtifactPaths | None = None
+    report_urls: ReportUrls | None = None
