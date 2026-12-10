@@ -88,3 +88,4 @@ requirements.runtime.txt
 tempCodeRunnerFile.py
 /ImplementationPlan.md
 /tmp/
+/tests/rest-integrated/http-client.private.env.json
