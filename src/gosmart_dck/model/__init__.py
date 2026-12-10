@@ -31,6 +31,16 @@ from gosmart_dck.model.pixel import (
     GateStatus,
     QualityGateSummary,
 )
+from gosmart_dck.model.storage import (
+    CsvReportStreams,
+    ResourceAnalysisStatus,
+    ResourceSourceKind,
+    RunOverallStatus,
+    TrackedValidationResource,
+    UriValidateRequest,
+    ValidateRunResponse,
+    ValidationResourceResult,
+)
 from gosmart_dck.model.validation import (
     BatchValidationResult,
     ComplianceStatus,
@@ -60,6 +70,7 @@ __all__ = [
     "ConditionType",
     "ContainerType",
     "ContextGroupSpecification",
+    "CsvReportStreams",
     "DecodeStatus",
     "DefectCode",
     "DefectCount",
@@ -85,6 +96,13 @@ __all__ = [
     "ReportArtifactPaths",
     "ReportUrls",
     "RequirementType",
+    "ResourceAnalysisStatus",
+    "ResourceSourceKind",
+    "RunOverallStatus",
     "ServiceHealth",
+    "TrackedValidationResource",
+    "UriValidateRequest",
+    "ValidateRunResponse",
     "ValidationOptions",
+    "ValidationResourceResult",
 ]

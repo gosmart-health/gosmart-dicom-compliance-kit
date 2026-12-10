@@ -14,7 +14,11 @@ class PathSandboxError(ComplianceKitError):
 
 
 class UploadLimitExceededError(ComplianceKitError):
-    """Raised when an uploaded DICOM payload exceeds GOSMART_DCK_MAX_UPLOAD_MB."""
+    """Raised when an uploaded or downloaded DICOM payload exceeds GOSMART_DCK_MAX_UPLOAD_MB."""
+
+
+class UriDownloadError(ComplianceKitError):
+    """Raised when a remote DICOM URI is disallowed by policy or fails HTTP retrieval."""
 
 
 class DictionaryServiceError(ComplianceKitError):

@@ -10,6 +10,7 @@ from gosmart_dck.service.dictionary_service import (
     MockDictionaryClient,
 )
 from gosmart_dck.service.element_service import ElementValidatorService
+from gosmart_dck.service.ingest_service import DicomIngestService
 from gosmart_dck.service.iod_service import IodValidatorService
 from gosmart_dck.service.part10_service import DicomSource, Part10ValidatorService
 from gosmart_dck.service.path_sandbox_service import PathSandboxService
@@ -19,12 +20,14 @@ from gosmart_dck.service.pixel_gate_service import (
     SeriesBoundaryAggregatorService,
 )
 from gosmart_dck.service.report_service import CsvReportWriterService, TtlReportStoreService
+from gosmart_dck.service.storage_manager import StorageManager
 
 __all__ = [
     "BatchJobService",
     "ComplianceValidator",
     "ConditionEvaluatorService",
     "CsvReportWriterService",
+    "DicomIngestService",
     "DicomSource",
     "DictionaryClient",
     "ElementValidatorService",
@@ -37,5 +40,6 @@ __all__ = [
     "PathSandboxService",
     "PixelDecoderService",
     "SeriesBoundaryAggregatorService",
+    "StorageManager",
     "TtlReportStoreService",
 ]

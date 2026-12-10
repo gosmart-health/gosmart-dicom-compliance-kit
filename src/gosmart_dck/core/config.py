@@ -70,28 +70,65 @@ class Settings(BaseSettings):
         description="REST API v1 router prefix",
     )
 
-    # Local Storage, Filesystem Sandbox & PHI Protection
+    # Ingest, Filesystem Sandbox, Remote URI Fetch, Ephemeral Storage & PHI Protection
     ALLOWED_INPUT_DIRS: Annotated[tuple[str, ...], NoDecode] = Field(
         default=(".",),
-        description="Allowlisted local directory roots permitted for file_path / directory_path API requests",
+        description="Allowlisted local directory roots permitted for local file:// and path URI validation requests",
     )
     MAX_UPLOAD_MB: int = Field(
         default=512,
         gt=0,
-        description="Maximum permitted multipart DICOM file upload size in MiB",
+        description="Maximum permitted per-item DICOM upload or remote download size in MiB",
+    )
+    MAX_FILES_PER_REQUEST: int = Field(
+        default=64,
+        gt=0,
+        description="Maximum number of multipart files and/or URIs accepted in a single /api/v1/validate request",
+    )
+    ALLOW_REMOTE_URIS: bool = Field(
+        default=True,
+        description="Allow http:// and https:// remote URI downloads in /api/v1/validate requests",
+    )
+    ALLOWED_REMOTE_HOSTS: Annotated[tuple[str, ...], NoDecode] = Field(
+        default=(),
+        description=(
+            "Optional hostname allowlist for remote URI fetches (empty permits all hosts when ALLOW_REMOTE_URIS=True)"
+        ),
+    )
+    URI_FETCH_TIMEOUT_SEC: float = Field(
+        default=30.0,
+        gt=0.0,
+        description="HTTP request timeout in seconds when downloading remote DICOM URIs",
+    )
+    STORAGE_TTL_SEC: int = Field(
+        default=3600,
+        gt=0,
+        description="Retention TTL in seconds for tracked datasets and inline CSV results inside StorageManager",
+    )
+    STORAGE_MAX_ITEMS: int = Field(
+        default=512,
+        gt=0,
+        description=(
+            "Maximum number of tracked resources retained in StorageManager before evicting oldest terminal entries"
+        ),
+    )
+    STORAGE_MAX_MEMORY_MB: int = Field(
+        default=1024,
+        gt=0,
+        description="Maximum aggregate in-memory dataset and CSV stream footprint in MiB retained in StorageManager",
     )
     REPORT_DIR: str = Field(
         default="./reports",
-        description="Local directory where per-run CSV compliance reports are written",
+        description="Local directory for optional SDK CSV compliance report export",
     )
     REPORT_TTL_SEC: int = Field(
         default=86400,
         gt=0,
-        description="Retention TTL in seconds (default 24h) before generated CSV report folders are auto-purged",
+        description="Retention TTL in seconds (default 24h) before optional local CSV report folders are auto-purged",
     )
     REDACT_PHI: bool = Field(
         default=True,
-        description="Mask PS3.15 / PHI attribute values as [REDACTED] in element_compliance.csv",
+        description="Mask PS3.15 / PHI attribute values as [REDACTED] in element compliance CSV outputs",
     )
 
     # GoSmart Dictionary Service REST Client & Cache Settings
@@ -156,10 +193,9 @@ class Settings(BaseSettings):
         description="Number of rotated 7-day log archive files to retain",
     )
 
-    @field_validator("ALLOWED_INPUT_DIRS", mode="before")
-    @classmethod
-    def _parse_allowed_input_dirs(cls, value: Any) -> tuple[str, ...]:
-        """Parse ALLOWED_INPUT_DIRS from JSON array, comma-separated string, or sequence."""
+    @staticmethod
+    def _parse_string_sequence(value: Any, field_name: str) -> tuple[str, ...]:
+        """Parse a string tuple from a JSON array, comma-separated string, or Python sequence."""
         if isinstance(value, str):
             stripped = value.strip()
             if not stripped:
@@ -167,12 +203,24 @@ class Settings(BaseSettings):
             if stripped.startswith("["):
                 parsed = json.loads(stripped)
                 if not isinstance(parsed, list):
-                    raise ValueError("ALLOWED_INPUT_DIRS JSON value must be a list of directory paths.")
+                    raise ValueError(f"{field_name} JSON value must be a list of strings.")
                 return tuple(str(item).strip() for item in parsed if str(item).strip())
             return tuple(part.strip() for part in stripped.split(",") if part.strip())
         if isinstance(value, (list, tuple, set, frozenset)):
             return tuple(str(item).strip() for item in value if str(item).strip())
-        raise ValueError("ALLOWED_INPUT_DIRS must be a sequence or string of directory paths.")
+        raise ValueError(f"{field_name} must be a sequence or comma-separated string.")
+
+    @field_validator("ALLOWED_INPUT_DIRS", mode="before")
+    @classmethod
+    def _parse_allowed_input_dirs(cls, value: Any) -> tuple[str, ...]:
+        """Parse ALLOWED_INPUT_DIRS from JSON array, comma-separated string, or sequence."""
+        return cls._parse_string_sequence(value, "ALLOWED_INPUT_DIRS")
+
+    @field_validator("ALLOWED_REMOTE_HOSTS", mode="before")
+    @classmethod
+    def _parse_allowed_remote_hosts(cls, value: Any) -> tuple[str, ...]:
+        """Parse ALLOWED_REMOTE_HOSTS normalized to lowercase hostnames."""
+        return tuple(host.lower() for host in cls._parse_string_sequence(value, "ALLOWED_REMOTE_HOSTS"))
 
     def resolved_allowed_input_dirs(self) -> tuple[Path, ...]:
         """Return canonical resolved Path objects for all allowlisted input roots."""

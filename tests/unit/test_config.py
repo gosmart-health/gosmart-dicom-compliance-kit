@@ -34,6 +34,13 @@ def test_default_settings_security_and_logging() -> None:
         assert settings.API_V1_PREFIX == "/api/v1"
         assert settings.ALLOWED_INPUT_DIRS == (".",)
         assert settings.MAX_UPLOAD_MB == 512
+        assert settings.MAX_FILES_PER_REQUEST == 64
+        assert settings.ALLOW_REMOTE_URIS is True
+        assert settings.ALLOWED_REMOTE_HOSTS == ()
+        assert settings.URI_FETCH_TIMEOUT_SEC == 30.0
+        assert settings.STORAGE_TTL_SEC == 3600
+        assert settings.STORAGE_MAX_ITEMS == 512
+        assert settings.STORAGE_MAX_MEMORY_MB == 1024
         assert settings.REPORT_DIR == "./reports"
         assert settings.REPORT_TTL_SEC == 86400
         assert settings.REDACT_PHI is True
@@ -60,6 +67,13 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         "GOSMART_DCK_PORT": "9090",
         "GOSMART_DCK_ALLOWED_INPUT_DIRS": f"{allowed_dir_a}, {allowed_dir_b}",
         "GOSMART_DCK_MAX_UPLOAD_MB": "256",
+        "GOSMART_DCK_MAX_FILES_PER_REQUEST": "32",
+        "GOSMART_DCK_ALLOW_REMOTE_URIS": "false",
+        "GOSMART_DCK_ALLOWED_REMOTE_HOSTS": "PACS.INTERNAL, fixtures.LOCAL",
+        "GOSMART_DCK_URI_FETCH_TIMEOUT_SEC": "12.5",
+        "GOSMART_DCK_STORAGE_TTL_SEC": "1800",
+        "GOSMART_DCK_STORAGE_MAX_ITEMS": "128",
+        "GOSMART_DCK_STORAGE_MAX_MEMORY_MB": "512",
         "GOSMART_DCK_REDACT_PHI": "false",
         "GOSMART_DCK_DICTIONARY_BASE_URL": "https://dict.internal.local:8443",
         "GOSMART_DCK_DICTIONARY_API_KEY": "gs_dict_super_secret_token",
@@ -78,6 +92,13 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
             Path(allowed_dir_b).resolve(),
         )
         assert settings.MAX_UPLOAD_MB == 256
+        assert settings.MAX_FILES_PER_REQUEST == 32
+        assert settings.ALLOW_REMOTE_URIS is False
+        assert settings.ALLOWED_REMOTE_HOSTS == ("pacs.internal", "fixtures.local")
+        assert settings.URI_FETCH_TIMEOUT_SEC == 12.5
+        assert settings.STORAGE_TTL_SEC == 1800
+        assert settings.STORAGE_MAX_ITEMS == 128
+        assert settings.STORAGE_MAX_MEMORY_MB == 512
         assert settings.REDACT_PHI is False
         assert settings.DICTIONARY_BASE_URL == "https://dict.internal.local:8443"
         assert settings.DICTIONARY_API_KEY is not None
@@ -91,10 +112,14 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
 
 
 def test_allowed_input_dirs_json_array_parsing() -> None:
-    custom_env = {"GOSMART_DCK_ALLOWED_INPUT_DIRS": '["/tmp/a", "/tmp/b"]'}
+    custom_env = {
+        "GOSMART_DCK_ALLOWED_INPUT_DIRS": '["/tmp/a", "/tmp/b"]',
+        "GOSMART_DCK_ALLOWED_REMOTE_HOSTS": '["HostA.local", "HostB.local"]',
+    }
     with patch.dict(os.environ, custom_env, clear=True):
         settings = _settings_with_env_file(_env_file=None)
         assert settings.ALLOWED_INPUT_DIRS == ("/tmp/a", "/tmp/b")
+        assert settings.ALLOWED_REMOTE_HOSTS == ("hosta.local", "hostb.local")
 
 
 def test_settings_immutability() -> None:

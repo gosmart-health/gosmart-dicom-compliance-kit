@@ -53,6 +53,45 @@ uv sync --group dev --group docs
 uv run uvicorn gosmart_dck.main:app --reload
 ```
 
+### Unified Validation REST API (`/api/v1/validate`)
+
+`gosmart-dck` exposes a unified validation interface supporting `multipart/form-data` DICOM file streams, local `file://` / sandboxed filesystem paths, remote `http(s)://` download URIs, or combined submissions in a single request. Tracked in-memory `pydicom.Dataset` objects and inline UTF-8 CSV report strings (`iod_csv`, `element_csv`, `pixel_csv`) are managed ephemerally by `StorageManager` without exposing local filesystem paths:
+
+```bash
+# 1. Multipart DICOM file stream upload(s)
+curl -X POST http://127.0.0.1:8082/api/v1/validate \
+  -F "files=@./synthetic_01.dcm" \
+  -F "files=@./synthetic_02.dcm"
+
+# 2. JSON array of local file:// paths (inside GOSMART_DCK_ALLOWED_INPUT_DIRS) and/or remote HTTP(S) URIs
+curl -X POST http://127.0.0.1:8082/api/v1/validate \
+  -H "Content-Type: application/json" \
+  -d '{"uris": ["file:///path/to/allowed/synthetic_01.dcm", "https://fixtures.internal/ct_02.dcm"]}'
+
+# 3. Combined multipart upload + URI list in a single call
+curl -X POST http://127.0.0.1:8082/api/v1/validate \
+  -F "files=@./synthetic_01.dcm" \
+  -F 'uris=["https://fixtures.internal/ct_02.dcm"]'
+
+# 4. Poll / retrieve run status and inline CSV streams, or explicitly purge a run
+curl http://127.0.0.1:8082/api/v1/validate/{run_id}
+curl -X DELETE http://127.0.0.1:8082/api/v1/validate/{run_id}
+```
+
+Key `GOSMART_DCK_*` ingest & ephemeral storage environment variables:
+
+| Environment Variable | Default | Description |
+| :--- | :--- | :--- |
+| `GOSMART_DCK_ALLOWED_INPUT_DIRS` | `.` | Allowlisted local directory roots for local paths and `file://` URIs |
+| `GOSMART_DCK_ALLOW_REMOTE_URIS` | `true` | Allow `http://` and `https://` remote DICOM URI downloads |
+| `GOSMART_DCK_ALLOWED_REMOTE_HOSTS` | *(empty)* | Optional comma-separated/JSON hostname allowlist for remote URI fetches |
+| `GOSMART_DCK_URI_FETCH_TIMEOUT_SEC` | `30.0` | HTTP timeout (seconds) for remote URI downloads |
+| `GOSMART_DCK_MAX_UPLOAD_MB` | `512` | Maximum per-item DICOM upload or remote download size (MiB) |
+| `GOSMART_DCK_MAX_FILES_PER_REQUEST` | `64` | Maximum total files + URIs accepted in a single `/api/v1/validate` call |
+| `GOSMART_DCK_STORAGE_TTL_SEC` | `3600` | Ephemeral `StorageManager` TTL (seconds) before automatic purge |
+| `GOSMART_DCK_STORAGE_MAX_ITEMS` | `512` | Maximum tracked items retained in `StorageManager` |
+| `GOSMART_DCK_STORAGE_MAX_MEMORY_MB` | `1024` | Maximum aggregate in-memory dataset + CSV footprint (MiB) |
+
 ---
 
 ## Development & Repository Reference

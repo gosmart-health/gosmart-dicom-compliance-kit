@@ -13,8 +13,8 @@ from models.dictionary import (
     ContextGroupSpecification,
     ElementDictionaryEntry,
     ElementRequirementSpec,
-    ModuleUsage,
     ModuleUsageSpec,
+    resolve_module_usage,
 )
 from pydantic import SecretStr, ValidationError
 from pydicom.dataset import Dataset
@@ -110,7 +110,7 @@ def test_dictionary_client_protocol_and_mock_client() -> None:
                 module_id="patient",
                 module_name="Patient",
                 information_entity="Patient",
-                usage=ModuleUsage.MANDATORY,
+                usage=resolve_module_usage("M"),
             ),
         ),
     )
@@ -210,12 +210,8 @@ def test_scaffolded_services_expose_expected_stub_contracts() -> None:
         store.purge_expired_reports()
 
     sandbox = PathSandboxService(settings=settings)
-    with pytest.raises(NotImplementedError):
-        sandbox.validate_file_path(Path("."))
-    with pytest.raises(NotImplementedError):
-        sandbox.validate_directory_path(Path("."))
-    with pytest.raises(NotImplementedError):
-        sandbox.enforce_upload_size(1024)
+    assert sandbox.validate_directory_path(Path(".")) == Path(".").resolve()
+    sandbox.enforce_upload_size(1024)
 
     validator = ComplianceValidator(dictionary_client=mock_client, settings=settings)
     with pytest.raises(NotImplementedError):

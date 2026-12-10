@@ -22,11 +22,11 @@
 
 | STRIDE Category | Threat Scenario in `gosmart-dck` | Architectural / Operational Control |
 | :--- | :--- | :--- |
-| **Spoofing** | Unauthenticated remote caller invokes `/api/v1/validations/*` or downloads CSV reports on a network-exposed port; or leaked Dictionary API key. | Default `127.0.0.1` loopback binding (`REQ-SEC-001`); external **LiteSpeed / Nginx** reverse proxy required for internal network AuthN/TLS (`REQ-SEC-005`); outbound `GOSMART_DCK_DICTIONARY_API_KEY` wrapped in `SecretStr`. |
-| **Tampering** | Validation run modifies source DICOM files on disk, or partial CSV write yields corrupted report state. | Read-only source file access (`REQ-SEC-007`); atomic temp-file write + rename for CSV report generation (`REQ-FUN-012`). |
-| **Repudiation** | Lack of operational correlation across concurrent validation requests and background batch jobs. | `structlog` UTC ISO-8601 JSONL logging with `contextvars` (`request_id`, `run_id`, `job_id`) and 7-day auto-rotation (`REQ-FUN-015`, `REQ-FUN-016`). |
-| **Information Disclosure** | PHI leaked in `element_compliance.csv` or application logs; arbitrary local file read via `file_path` traversal. | Default PS3.15 `[REDACTED]` masking (`REQ-SEC-003`), 24h TTL report auto-purge (`REQ-FUN-014`), strict zero-PHI logging (`REQ-SEC-004`), and `GOSMART_DCK_ALLOWED_INPUT_DIRS` path/symlink sandboxing (`REQ-SEC-002`). |
-| **Denial of Service** | Giant upload stream, multi-thousand-slice RAM exhaustion, or malformed compressed pixel stream crashing Uvicorn. | `GOSMART_DCK_MAX_UPLOAD_MB=512` ceiling (`REQ-SEC-002`), per-instance pixel buffer release (`REQ-PERF-003`), `< 1.0 ms` NumPy gate (`REQ-PERF-001`), and codec exception containment (`REQ-PERF-004`). |
+| **Spoofing** | Unauthenticated remote caller invokes `/api/v1/validate` on a network-exposed port; or leaked Dictionary API key. | Default `127.0.0.1` loopback binding (`REQ-SEC-001`); external **LiteSpeed / Nginx** reverse proxy required for internal network AuthN/TLS (`REQ-SEC-005`); outbound `GOSMART_DCK_DICTIONARY_API_KEY` wrapped in `SecretStr`. |
+| **Tampering** | Validation run modifies source DICOM files on disk, or concurrent threads mutate shared dataset/result records. | Read-only source file access (`REQ-SEC-007`); immutable `TrackedValidationResource` snapshots managed under `RLock` in `StorageManager` (`REQ-FUN-012`, `REQ-FUN-014`). |
+| **Repudiation** | Lack of operational correlation across concurrent validation requests and runs. | `structlog` UTC ISO-8601 JSONL logging with `contextvars` (`request_id`, `run_id`) and 7-day auto-rotation (`REQ-FUN-015`, `REQ-FUN-016`). |
+| **Information Disclosure** | PHI leaked in inline `element_csv` strings or application logs; arbitrary local file read via URI traversal; URL query token leakage. | Default PS3.15 `[REDACTED]` masking (`REQ-SEC-003`), inline CSV delivery with zero host path exposure (`REQ-FUN-012`), `StorageManager` TTL auto-purge (`REQ-FUN-014`), URL credential/query scrubbing, strict zero-PHI logging (`REQ-SEC-004`), and `GOSMART_DCK_ALLOWED_INPUT_DIRS` path/symlink sandboxing (`REQ-SEC-002`). |
+| **Denial of Service** | Giant upload/remote stream, multi-slice RAM exhaustion, or malformed compressed pixel stream crashing Uvicorn. | Streaming `GOSMART_DCK_MAX_UPLOAD_MB=512` and `GOSMART_DCK_MAX_FILES_PER_REQUEST=64` ceilings (`REQ-SEC-002`), `StorageManager` item/memory eviction (`REQ-FUN-014`), per-instance pixel buffer release (`REQ-PERF-003`), `< 1.0 ms` NumPy gate (`REQ-PERF-001`), and best-effort fault containment (`REQ-PERF-004`). |
 | **Elevation of Privilege** | Malicious DICOM header/pixel payload attempting code execution or arbitrary filesystem escape. | Pure-Python/bounds-checked NumPy parsing with pinned decoder wheels, no shell execution, and canonical root-directory sandboxing (`REQ-SEC-002`). |
 
 ---
@@ -44,7 +44,7 @@
 | **`pydantic-settings`** | `>=2.16.3` | MIT | Locked (`pyproject.toml`) | `GOSMART_DCK_*` environment & `.env` configuration loader | Validated startup settings (`REQ-FUN-017`). |
 | **`uvicorn[standard]`** | `>=0.55.0` | BSD-3-Clause | Locked (`pyproject.toml`) | ASGI HTTP server with standard performance extras | Bind to `127.0.0.1` by default; front with **LiteSpeed** or **Nginx** when proxied internally (`REQ-SEC-001`, `REQ-SEC-005`). |
 | **`python-multipart`** | `>=0.0.33` | Apache-2.0 | Locked (`pyproject.toml`) | Multipart DICOM file stream upload parsing in FastAPI | Enforce `GOSMART_DCK_MAX_UPLOAD_MB` ceiling prior to full buffering (`REQ-SEC-002`). |
-| **`httpx`** | `>=0.28.1` | BSD-3-Clause | Locked (`pyproject.toml`) | Outbound REST client for GoSmart Dictionary Service | Configure explicit `10.0`s timeout and bounded retries (`REQ-INT-003`). |
+| **`httpx`** | `>=0.28.1` | BSD-3-Clause | Locked (`pyproject.toml`) | Outbound REST client for GoSmart Dictionary Service & remote DICOM URI fetch | Configure explicit timeouts, streaming byte ceilings, and bounded retries (`REQ-INT-003`, `REQ-SEC-002`). |
 | **`pykka`** | `>=4.5.0` | Apache-2.0 | Locked (`pyproject.toml`) | Actor-based concurrency coordination (`gosmart_dck.actor`) | Isolate actor lifecycles and supervise batch validation tasks without mutating shared global state (`REQ-PERF-003`). |
 | **`pydicom`** | `>=3.0.2` | MIT | Locked (`pyproject.toml`) | DICOM Part-10 header, sequence, and pixel dataset parsing | Open files read-only; trap malformed tag/EOF exceptions (`REQ-PERF-004`, `REQ-SEC-007`). |
 | **`numpy`** | `>=2.5.5` | BSD-3-Clause | Locked (`pyproject.toml`) | Vectorized `ImageQualityGate` signal & FFT computation | Release per-frame arrays post-evaluation to cap memory (`REQ-PERF-003`). |
@@ -60,9 +60,9 @@
 ## 3. PHI Protection & Vulnerability Management
 
 ### 3.1 PHI Safeguards in Development & QA Environments
-1. **Default PS3.15 CSV Redaction (`REQ-SEC-003`):** `GOSMART_DCK_REDACT_PHI=True` replaces identifying and PS3.15 Basic Confidentiality Profile tag values with `"[REDACTED]"` in `element_compliance.csv`.
+1. **Default PS3.15 CSV Redaction (`REQ-SEC-003`):** `GOSMART_DCK_REDACT_PHI=True` replaces identifying and PS3.15 Basic Confidentiality Profile tag values with `"[REDACTED]"` in inline `element_csv` streams.
 2. **Zero-PHI 7-Day Rotating Logs (`REQ-SEC-004`, `REQ-FUN-016`):** Application logs record only operational correlation IDs, SOP Class UIDs, frame metrics, and error codes, auto-rotating weekly (`LOG_ROTATION_DAYS=7`, `LOG_BACKUP_COUNT=8`).
-3. **Ephemeral Report Retention (`REQ-FUN-014`):** Generated CSV folders expire automatically after `GOSMART_DCK_REPORT_TTL_SEC` (`24` hours default) or immediately via `DELETE /api/v1/reports/{run_id}`.
+3. **Ephemeral `StorageManager` Retention (`REQ-FUN-014`):** Tracked in-memory datasets and inline CSV streams expire automatically after `GOSMART_DCK_STORAGE_TTL_SEC` (`1` hour default), evict under `STORAGE_MAX_ITEMS` / `STORAGE_MAX_MEMORY_MB` bounds, or purge immediately via `DELETE /api/v1/validate/{run_id}` without exposing local files to clients.
 
 ### 3.2 Deterministic Dependency Locking, Automated CycloneDX SBOM & CVE Governance
 - **Lockfile Integrity:** All direct and transitive dependencies are pinned with cryptographic hashes in [`uv.lock`](../../uv.lock) and installed reproducibly via `uv sync --locked` (verified in CI with `uv lock --check`).

@@ -17,6 +17,7 @@ from gosmart_dck.core.exceptions import (
     PixelDecodeError,
     ReportNotFoundError,
     UploadLimitExceededError,
+    UriDownloadError,
 )
 from gosmart_dck.core.logging import (
     bind_log_context,
@@ -52,6 +53,7 @@ __all__ = [
     "STARTUP_DISCLAIMER_BANNER",
     "Settings",
     "UploadLimitExceededError",
+    "UriDownloadError",
     "bind_log_context",
     "clear_log_context",
     "get_logger",
