@@ -110,7 +110,7 @@ The repository follows the standard **GoSmart Graphite** six-subpackage layout:
 | Subpackage | Module(s) | Mapped SRS Requirements |
 | :--- | :--- | :--- |
 | **`core`** | `config.py`, `logging.py`, `phi.py`, `exceptions.py`, `disclaimers.py` | `REQ-FUN-015`, `REQ-FUN-016`, `REQ-FUN-017`, `REQ-SEC-001`, `REQ-SEC-003`, `REQ-SEC-004`, `REQ-SEC-005`, `REQ-SEC-006` |
-| **`model`** | `dictionary.py`, `validation.py`, `pixel.py`, `job.py`, `health.py` | `REQ-FUN-001`–`REQ-FUN-013`, `REQ-FUN-017`, `REQ-INT-001`–`REQ-INT-003` |
+| **`model`** | `validation.py`, `pixel.py`, `job.py`, `health.py` *(re-exports `models.dictionary` from peer `gosmart-models`)* | `REQ-FUN-001`–`REQ-FUN-013`, `REQ-FUN-017`, `REQ-INT-001`–`REQ-INT-003` |
 | **`service`** | `dictionary_protocol.py`, `dictionary_service.py`, `part10_service.py`, `condition_service.py`, `iod_service.py`, `element_service.py`, `pixel_gate_service.py`, `report_service.py`, `path_sandbox_service.py`, `compliance_service.py` (re-exported at `gosmart_dck`), `batch_job_service.py` | `REQ-FUN-001`–`REQ-FUN-014`, `REQ-INT-001`, `REQ-INT-003`, `REQ-PERF-001`–`REQ-PERF-004`, `REQ-SEC-002`, `REQ-SEC-003`, `REQ-SEC-005`, `REQ-SEC-007` |
 | **`actor`** | Pykka background actors for asynchronous batch execution and TTL report sweeping | `REQ-FUN-013`, `REQ-FUN-014`, `REQ-PERF-003` |
 | **`api`** | Mountable FastAPI `APIRouter` endpoints (`/health`, `/api/v1/validations/*`, `/api/v1/reports/*`) | `REQ-FUN-013`, `REQ-INT-002`, `REQ-SEC-002`, `REQ-SEC-006` |
@@ -135,7 +135,7 @@ The repository follows the standard **GoSmart Graphite** six-subpackage layout:
 
 ### 3.1 `DictionaryClient` Protocol & Domain DTOs (`REQ-INT-003`)
 
-Core validation services depend strictly on the `typing.Protocol` interface `DictionaryClient` (`gosmart_dck.service.dictionary_protocol`) and immutable frozen Pydantic v2 DTOs (`gosmart_dck.model.dictionary`), isolating `gosmart-dck` from Neo4j drivers and HTTP transport details:
+Core validation services depend strictly on the `typing.Protocol` interface `DictionaryClient` (`gosmart_dck.service.dictionary_protocol`) and shared immutable frozen Pydantic v2 DTOs (`models.dictionary` from peer `gosmart-models`, re-exported via `gosmart_dck.model`), isolating `gosmart-dck` from Neo4j drivers and HTTP transport details:
 
 - `get_health() -> DictionaryServiceStatus` (`available: bool`, `dictionary_version: str`)
 - `get_ciod_specification(sop_class_uid: str) -> CiodSpecification | None` (`sop_class_uid`, `ciod_id`, `ciod_name`, `is_retired`, `modules: tuple[ModuleUsageSpec, ...]`, `func_group_macros: tuple[FuncGroupMacroSpec, ...]`)

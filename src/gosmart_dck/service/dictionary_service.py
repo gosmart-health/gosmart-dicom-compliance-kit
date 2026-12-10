@@ -5,17 +5,17 @@ from threading import RLock
 from typing import Final
 
 import httpx
-
-from gosmart_dck.core.config import Settings, get_settings
-from gosmart_dck.core.logging import get_logger
-from gosmart_dck.core.phi import normalize_dicom_tag
-from gosmart_dck.model.dictionary import (
+from models.dictionary import (
     CiodSpecification,
     ContextGroupSpecification,
     DictionaryServiceStatus,
     ElementDictionaryEntry,
     ElementRequirementSpec,
 )
+
+from gosmart_dck.core.config import Settings, get_settings
+from gosmart_dck.core.logging import get_logger
+from gosmart_dck.core.phi import normalize_dicom_tag
 from gosmart_dck.service.dictionary_protocol import DictionaryClient
 
 logger = get_logger(__name__)

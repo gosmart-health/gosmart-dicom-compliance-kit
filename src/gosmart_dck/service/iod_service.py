@@ -1,9 +1,9 @@
 """Stage 2: Composite IOD, Module, Functional Group Macro, and Attribute Macro conformance service."""
 
+from models.dictionary import CiodSpecification
 from pydicom.dataset import Dataset
 
 from gosmart_dck.core.logging import get_logger
-from gosmart_dck.model.dictionary import CiodSpecification
 from gosmart_dck.model.validation import IodAssessment
 from gosmart_dck.service.condition_service import ConditionEvaluatorService
 from gosmart_dck.service.dictionary_protocol import DictionaryClient

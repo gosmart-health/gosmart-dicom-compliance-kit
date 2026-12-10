@@ -1,10 +1,10 @@
 """Stage 3: Recursive DICOM Data Element, VR/VM/Length, CID, and Private Tag validation service."""
 
+from models.dictionary import CiodSpecification
 from pydicom.dataset import Dataset
 
 from gosmart_dck.core.logging import get_logger
 from gosmart_dck.core.phi import PhiRedactor
-from gosmart_dck.model.dictionary import CiodSpecification
 from gosmart_dck.model.validation import ElementAssessment
 from gosmart_dck.service.condition_service import ConditionEvaluatorService
 from gosmart_dck.service.dictionary_protocol import DictionaryClient

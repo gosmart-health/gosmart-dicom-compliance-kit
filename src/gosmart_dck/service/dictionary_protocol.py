@@ -2,7 +2,7 @@
 
 from typing import Protocol, runtime_checkable
 
-from gosmart_dck.model.dictionary import (
+from models.dictionary import (
     CiodSpecification,
     ContextGroupSpecification,
     DictionaryServiceStatus,

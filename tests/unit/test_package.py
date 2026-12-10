@@ -38,6 +38,8 @@ def test_subpackages_importable(subpackage: str) -> None:
     [
         "fastapi",
         "httpx",
+        "models",
+        "models.dictionary",
         "numpy",
         "pydantic",
         "pydantic_settings",

@@ -1,6 +1,10 @@
-"""Immutable Pydantic v2 domain models for GoSmart DICOM Compliance Kit."""
+"""Immutable Pydantic v2 domain models for GoSmart DICOM Compliance Kit.
 
-from gosmart_dck.model.dictionary import (
+Dictionary Service REST contract models are shared via the peer ``gosmart-models`` package
+(``models.dictionary``) and re-exported here for convenience.
+"""
+
+from models.dictionary import (
     CiodSpecification,
     CodedConcept,
     ConditionExpr,
@@ -14,6 +18,7 @@ from gosmart_dck.model.dictionary import (
     ModuleUsage,
     ModuleUsageSpec,
 )
+
 from gosmart_dck.model.health import HealthResponse, ServiceHealth
 from gosmart_dck.model.job import BatchJobState, JobStatus
 from gosmart_dck.model.pixel import (

@@ -5,6 +5,17 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from models import GoSmartModel
+from models.dictionary import (
+    CiodSpecification,
+    ConditionExpr,
+    ConditionOperator,
+    ContextGroupSpecification,
+    ElementDictionaryEntry,
+    ElementRequirementSpec,
+    ModuleUsage,
+    ModuleUsageSpec,
+)
 from pydantic import SecretStr, ValidationError
 from pydicom.dataset import Dataset
 
@@ -12,21 +23,14 @@ from gosmart_dck.core.config import Settings
 from gosmart_dck.core.disclaimers import STARTUP_DISCLAIMER_BANNER
 from gosmart_dck.model import (
     BatchJobState,
-    CiodSpecification,
-    ConditionExpr,
-    ConditionOperator,
-    ContextGroupSpecification,
-    ElementDictionaryEntry,
-    ElementRequirementSpec,
     FrameInput,
     HealthResponse,
     JobStatus,
-    ModuleUsage,
-    ModuleUsageSpec,
     Part10Assessment,
     ServiceHealth,
     ValidationOptions,
 )
+from gosmart_dck.model import CiodSpecification as ReExportedCiodSpecification
 from gosmart_dck.service import (
     BatchJobService,
     ComplianceValidator,
@@ -54,6 +58,21 @@ def test_disclaimers_cover_req_sec_006() -> None:
     assert "litespeed" in banner_lower and "nginx" in banner_lower
     assert "phi" in banner_lower
     assert "apache license, version 2.0" in banner_lower
+
+
+def test_dictionary_models_shared_from_gosmart_models() -> None:
+    assert CiodSpecification.__module__ == "models.dictionary"
+    assert ReExportedCiodSpecification is CiodSpecification
+    assert issubclass(CiodSpecification, GoSmartModel)
+
+    ciod = CiodSpecification(
+        sop_class_uid="  1.2.840.10008.5.1.4.1.1.2  ",
+        ciod_id="CTImageIOD",
+        ciod_name="CT Image IOD",
+    )
+    assert ciod.sop_class_uid == "1.2.840.10008.5.1.4.1.1.2"
+    with pytest.raises(ValidationError):
+        ciod.ciod_name = "Mutated"  # type: ignore[misc]
 
 
 def test_models_enforce_cross_thread_immutability() -> None:

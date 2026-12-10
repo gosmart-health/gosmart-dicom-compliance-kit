@@ -38,6 +38,14 @@ uv run --group docs zensical build --strict --clean
 
 ## Quick Start
 
+### Peer Repository Prerequisite (`gosmart-models`)
+
+During active development, shared GoSmart Dictionary Service REST contract models (`models.dictionary`) live in the sibling [`gosmart-models`](https://github.com/gosmart-health/gosmart-models) repository and are referenced via an editable local path (`../gosmart-models/python` in `pyproject.toml`). Clone both repositories as peers under the same parent directory:
+
+```bash
+git clone https://github.com/gosmart-health/gosmart-models.git ../gosmart-models
+```
+
 ### Local Development (`uv`)
 
 ```bash
@@ -72,7 +80,7 @@ uv run cyclonedx-py environment --pyproject pyproject.toml --output-format JSON 
 rm -rf .venv-runtime
 
 # Audit locked runtime dependencies for known CVEs
-uv export --frozen --no-dev --no-emit-project -o requirements.runtime.txt
+uv export --frozen --no-dev --no-emit-project --no-emit-local -o requirements.runtime.txt
 uv run pip-audit -r requirements.runtime.txt --disable-pip --no-deps
 rm -f requirements.runtime.txt
 ```

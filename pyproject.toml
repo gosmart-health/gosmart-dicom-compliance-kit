@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.2",
+    "gosmart-models",
     "httpx>=0.28.1",
     "numpy>=2.5.5",
     "pydantic>=2.14.4",
@@ -60,3 +61,6 @@ select = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["gosmart_dck", "tests"]
+
+[tool.uv.sources]
+gosmart-models = { path = "../gosmart-models/python", editable = true }
