@@ -19,7 +19,12 @@ from gosmart_dck.service.pixel_gate_service import (
     PixelDecoderService,
     SeriesBoundaryAggregatorService,
 )
-from gosmart_dck.service.report_service import CsvReportWriterService, TtlReportStoreService
+from gosmart_dck.service.report_service import (
+    CsvReportWriterService,
+    TtlReportStoreService,
+    classify_file_status,
+    sanitize_filename_stem,
+)
 from gosmart_dck.service.storage_manager import StorageManager
 
 __all__ = [
@@ -42,4 +47,6 @@ __all__ = [
     "SeriesBoundaryAggregatorService",
     "StorageManager",
     "TtlReportStoreService",
+    "classify_file_status",
+    "sanitize_filename_stem",
 ]

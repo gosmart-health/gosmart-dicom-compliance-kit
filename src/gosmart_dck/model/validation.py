@@ -18,6 +18,14 @@ class ComplianceStatus(StrEnum):
     CONDITIONAL_UNVERIFIED = "CONDITIONAL_UNVERIFIED"
 
 
+class InstanceStatus(StrEnum):
+    """Short overall diagnosis status for a single validated DICOM instance."""
+
+    OK = "ok"
+    WARN = "warn"
+    ERROR = "error"
+
+
 class ConditionType(StrEnum):
     """Type of condition attached to a conditional Module, Macro, or Element."""
 
@@ -148,6 +156,19 @@ class ReportArtifactPaths(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     report_dir: Path
+    iod_csv_path: Path
+    element_csv_path: Path
+    pixel_csv_path: Path
+
+
+class InstanceCsvPaths(BaseModel):
+    """Local filesystem paths for a single instance's `{sop_uid}.{status}.{stage}.csv` reports."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sop_instance_uid: str = ""
+    file_stem: str
+    status: InstanceStatus
     iod_csv_path: Path
     element_csv_path: Path
     pixel_csv_path: Path

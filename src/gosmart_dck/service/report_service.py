@@ -15,13 +15,22 @@ from gosmart_dck.core.config import Settings, get_settings
 from gosmart_dck.core.exceptions import ReportNotFoundError
 from gosmart_dck.core.logging import get_logger
 from gosmart_dck.core.phi import PhiRedactor
-from gosmart_dck.model.pixel import FrameAssessment
+from gosmart_dck.model.pixel import DecodeStatus, FrameAssessment, GateStatus
 from gosmart_dck.model.storage import CsvReportStreams
-from gosmart_dck.model.validation import ElementAssessment, IodAssessment, ReportArtifactPaths
+from gosmart_dck.model.validation import (
+    ComplianceStatus,
+    ElementAssessment,
+    FileValidationResult,
+    InstanceCsvPaths,
+    InstanceStatus,
+    IodAssessment,
+    ReportArtifactPaths,
+)
 
 logger = get_logger(__name__)
 
 _SAFE_RUN_ID_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_UNSAFE_STEM_CHARS_PATTERN: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 
 IOD_CSV_COLUMNS: Final[tuple[str, ...]] = (
     "run_id",
@@ -121,6 +130,48 @@ def _validate_safe_run_id(run_id: str) -> str:
     return cleaned
 
 
+def classify_file_status(result: FileValidationResult) -> InstanceStatus:
+    """Classify a validated DICOM file into short status 'ok', 'warn', or 'error'.
+
+    Rules:
+    - ``error``: any Part-10 FAIL finding (or invalid Part-10 with no findings), any IOD FAIL,
+      any Element FAIL, or any Frame DECODE_FAILURE / BAD gate status.
+    - ``warn``: no error, and any Part-10 WARN finding, any IOD WARN, any Element WARN,
+      any Frame SUSPECT gate status, or any top-level warning.
+    - ``ok``: otherwise (``CONDITIONAL_UNVERIFIED`` remains informational and does not elevate ``ok``).
+    """
+    part10_fail = any(f.severity == ComplianceStatus.FAIL for f in result.part10.findings) or (
+        not result.part10.valid and not result.part10.findings
+    )
+    iod_fail = any(row.compliance_status == ComplianceStatus.FAIL for row in result.iod_assessments)
+    elem_fail = any(row.compliance_status == ComplianceStatus.FAIL for row in result.element_assessments)
+    pixel_fail = any(
+        row.decode_status == DecodeStatus.ERROR or row.gate_status == GateStatus.BAD for row in result.frame_assessments
+    )
+    if part10_fail or iod_fail or elem_fail or pixel_fail:
+        return InstanceStatus.ERROR
+
+    part10_warn = any(f.severity == ComplianceStatus.WARN for f in result.part10.findings)
+    iod_warn = any(row.compliance_status == ComplianceStatus.WARN for row in result.iod_assessments)
+    elem_warn = any(row.compliance_status == ComplianceStatus.WARN for row in result.element_assessments)
+    pixel_warn = any(row.gate_status == GateStatus.SUSPECT for row in result.frame_assessments)
+    if part10_warn or iod_warn or elem_warn or pixel_warn or bool(result.warnings):
+        return InstanceStatus.WARN
+
+    return InstanceStatus.OK
+
+
+def sanitize_filename_stem(raw_stem: str, *, fallback: str = "unknown") -> str:
+    """Sanitize a SOP Instance UID or file stem into a portable, path-safe filename prefix."""
+    cleaned = _UNSAFE_STEM_CHARS_PATTERN.sub("_", raw_stem.strip())
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = cleaned.strip("._")
+    if not cleaned:
+        return fallback
+    return cleaned[:128]
+
+
 class CsvReportWriterService:
     """Renders RFC 4180 UTF-8 inline CSV report streams and atomically exports optional local CSV files."""
 
@@ -184,6 +235,68 @@ class CsvReportWriterService:
 
         return ReportArtifactPaths(
             report_dir=run_dir,
+            iod_csv_path=iod_path,
+            element_csv_path=elem_path,
+            pixel_csv_path=pix_path,
+        )
+
+    def write_instance_reports(
+        self,
+        result: FileValidationResult,
+        *,
+        output_dir: Path,
+        status: InstanceStatus | None = None,
+        used_stems: set[str] | None = None,
+    ) -> InstanceCsvPaths:
+        """Atomically write `{sop_uid}.{status}.{iod,element,pixel}.csv` files into ``output_dir``."""
+        resolved_status = status or classify_file_status(result)
+        raw_identifier = (
+            result.sop_instance_uid.strip()
+            or (result.part10.media_storage_sop_instance_uid or "").strip()
+            or (Path(result.file_name).stem if result.file_name else "")
+        )
+        base_stem = sanitize_filename_stem(raw_identifier, fallback="unknown")
+        stem = base_stem
+        if used_stems is not None:
+            counter = 2
+            while stem in used_stems:
+                stem = f"{base_stem}__{counter}"
+                counter += 1
+            used_stems.add(stem)
+
+        streams = result.csv_streams
+        if streams.iod_csv is None or streams.element_csv is None or streams.pixel_csv is None:
+            rendered = self.render_csv_streams(
+                run_id=result.run_id,
+                iod_assessments=result.iod_assessments,
+                element_assessments=result.element_assessments,
+                frame_assessments=result.frame_assessments,
+                redact_phi=result.phi_redacted,
+            )
+            iod_text = rendered.iod_csv or ""
+            elem_text = rendered.element_csv or ""
+            pix_text = rendered.pixel_csv or ""
+        else:
+            iod_text = streams.iod_csv
+            elem_text = streams.element_csv
+            pix_text = streams.pixel_csv
+
+        target_dir = output_dir.expanduser().resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        prefix = f"{stem}.{resolved_status.value}"
+        iod_path = target_dir / f"{prefix}.iod.csv"
+        elem_path = target_dir / f"{prefix}.element.csv"
+        pix_path = target_dir / f"{prefix}.pixel.csv"
+
+        self._atomic_write_text(iod_path, iod_text)
+        self._atomic_write_text(elem_path, elem_text)
+        self._atomic_write_text(pix_path, pix_text)
+
+        return InstanceCsvPaths(
+            sop_instance_uid=result.sop_instance_uid.strip(),
+            file_stem=stem,
+            status=resolved_status,
             iod_csv_path=iod_path,
             element_csv_path=elem_path,
             pixel_csv_path=pix_path,

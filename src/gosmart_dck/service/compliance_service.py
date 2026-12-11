@@ -438,7 +438,11 @@ class ComplianceValidator:
                 return (sources,)
             if sources.is_dir():
                 pattern = "**/*" if recursive else "*"
-                files = sorted(p for p in sources.glob(pattern) if p.is_file() and not p.name.startswith("."))
+                files = sorted(
+                    p
+                    for p in sources.glob(pattern)
+                    if p.is_file() and not any(part.startswith(".") for part in p.relative_to(sources).parts)
+                )
                 return tuple(files)
             return ()
         return tuple(p for p in sources if p.is_file())

@@ -114,10 +114,10 @@ The repository follows the standard **GoSmart Graphite** six-subpackage layout:
 | **`service`** | `dictionary_protocol.py`, `dictionary_service.py`, `ingest_service.py`, `storage_manager.py`, `path_sandbox_service.py`, `part10_service.py`, `condition_service.py`, `iod_service.py`, `element_service.py`, `pixel_gate_service.py`, `report_service.py`, `compliance_service.py`, `batch_job_service.py` | `REQ-FUN-001`–`REQ-FUN-014`, `REQ-INT-001`, `REQ-INT-003`, `REQ-PERF-001`–`REQ-PERF-004`, `REQ-SEC-002`, `REQ-SEC-003`, `REQ-SEC-005`, `REQ-SEC-007` |
 | **`actor`** | Pykka background actors for asynchronous batch execution and `StorageManager` TTL cache sweeping | `REQ-FUN-013`, `REQ-FUN-014`, `REQ-PERF-003` |
 | **`api`** | `dependencies.py`, `validate.py` — Mountable FastAPI `APIRouter` endpoints (`/health`, `/api/v1/validate`, `/api/v1/validate/{run_id}`) | `REQ-FUN-012`–`REQ-FUN-014`, `REQ-INT-002`, `REQ-SEC-002`, `REQ-SEC-006` |
-| **`cli`** | Typer + Rich command-line entrypoints for local development utilities | Operational / Dev UX |
+| **`cli`** | `commands.py`, `formatter.py`, `__main__.py` — Typer + Rich terminal CLI (`gosmart-dck` / `python -m gosmart_dck`) | `REQ-INT-004`, `REQ-SEC-004`, `REQ-SEC-006`, `REQ-SEC-007` |
 | **`main`** | `main.py` (`create_app()` standalone FastAPI application entrypoint) | `REQ-INT-002`, `REQ-SEC-001`, `REQ-SEC-006` |
 
-### 2.3 Dual Integration Surfaces & Execution Models
+### 2.3 Integration Surfaces & Execution Models
 
 1. **In-Process Python SDK (`REQ-INT-001`):**
    - Exposes `ComplianceValidator(dictionary_client, settings)` (`gosmart_dck.service.compliance_service`) with `validate_file(...) -> FileValidationResult` and `validate_batch(...) -> BatchValidationResult`.
@@ -127,6 +127,9 @@ The repository follows the standard **GoSmart Graphite** six-subpackage layout:
    - `POST /api/v1/validate` — Unified validation endpoint accepting **either or both** `multipart/form-data` DICOM file streams (`files`) and URI arrays (`uris`: sandboxed local paths, `file://` URIs, or remote `http(s)://` download URIs) or `application/json` (`{"uris": [...], "options": {...}}`). Operates in resilient best-effort mode (continuing past per-item errors and missing Part-10 preambles) and returns `ValidateRunResponse` containing `run_id` and `results: list[ValidationResourceResult]` with per-item `status`, `message`, `warnings`, and inline CSV report strings (`csv_streams`).
    - `GET /api/v1/validate/{run_id}` — Retrieves the tracked `ValidateRunResponse` (including per-item statuses and inline `iod_csv`, `element_csv`, and `pixel_csv` strings) from `StorageManager`.
    - `DELETE /api/v1/validate/{run_id}` — Explicitly purges all tracked in-memory `pydicom.Dataset` objects and inline CSV results for `run_id` from `StorageManager`.
+3. **Terminal Command-Line Interface (`REQ-INT-004`):**
+   - Exposes `gosmart-dck` (`[project.scripts]`) and `python -m gosmart_dck` powered by Typer and Rich (`gosmart_dck.cli.commands`, `gosmart_dck.cli.formatter`).
+   - Supports single-file analysis (`gosmart-dck FILE`, writing CSVs to `CWD`) and directory scanning (`-i` / `--input-folder`, skipping hidden `.*` files/directories without DICOM pre-filtering), prints a zero-PHI Rich console summary, and atomically writes per-instance `{sop_uid}.{status}.{iod,element,pixel}.csv` reports to `-o` / `--output-folder` (or `CWD`).
 
 ---
 

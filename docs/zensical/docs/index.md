@@ -196,6 +196,24 @@ curl http://127.0.0.1:8082/health
 !!! tip "Kind-Gentle Handling of Headerless DICOM Files"
     If an uploaded DICOM file is missing the 128-byte Part-10 preamble or `"DICM"` prefix, `gosmart-dck` records a descriptive message in `warnings` and attempts best-effort parsing with `pydicom.dcmread(..., force=True)`. Valid headerless DICOM datasets continue through all 4 compliance stages and inline CSV generation, whereas non-DICOM binary files are isolated with `status: "FAILED"` without interrupting sibling items in the same batch.
 
+### 5. Run Validations from the Command Line (CLI)
+
+You can execute the full 4-stage compliance pipeline directly from your terminal using `gosmart-dck` (or `python -m gosmart_dck`) without starting the FastAPI server. The CLI prints a zero-PHI Rich diagnosis summary to the console and writes per-instance RFC 4180 CSV reports named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (`status` in `ok`, `warn`, `error`):
+
+```bash
+# Minimum use case: single DICOM file, CSVs written to current working directory
+uv run gosmart-dck ./synthetic_01.dcm
+
+# Scan a directory recursively (skips hidden .* files/dirs) and write CSVs into an output folder
+uv run gosmart-dck -i ./dicom_folder -o ./csv_reports
+
+# Long flags and module invocation
+uv run gosmart-dck --input-folder ./dicom_folder --output-folder ./csv_reports --verbose
+uv run python -m gosmart_dck ./synthetic_01.dcm
+```
+
+Exit codes: `0` (all files `ok`/`warn` or empty folder), `1` (one or more `error` files), `2` (invalid arguments or missing input path).
+
 ---
 
 ## Key Configuration Reference

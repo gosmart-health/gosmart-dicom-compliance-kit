@@ -53,6 +53,38 @@ uv sync --group dev --group docs
 uv run uvicorn gosmart_dck.main:app --reload
 ```
 
+### Command-Line Interface (`gosmart-dck`)
+
+Run DICOM compliance validations directly from the terminal via `gosmart-dck` (or `python -m gosmart_dck`). The CLI prints a zero-PHI Rich diagnosis summary to the console and saves three RFC 4180 CSV reports per validated file named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (where `{status}` is `ok`, `warn`, or `error`; falls back to the sanitized file stem when `SOPInstanceUID` is absent):
+
+```bash
+# 1. Minimum use case: validate a single DICOM file and save CSV reports into current CWD
+uv run gosmart-dck ./synthetic_01.dcm
+
+# 2. Scan an input folder recursively (skips hidden .* files and hidden directories) and save CSVs to -o
+uv run gosmart-dck -i ./dicom_folder -o ./reports_out
+
+# 3. Equivalent long options and common flags
+uv run gosmart-dck --input-folder ./dicom_folder --output-folder ./reports_out --no-recursive --verbose
+uv run python -m gosmart_dck ./synthetic_01.dcm -o ./reports_out
+```
+
+Key CLI options:
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `FILE` *(positional)* | *(none)* | Single DICOM file path to validate (outputs CSVs into current `CWD` unless `-o` is provided) |
+| `-i`, `--input-folder` | *(none)* | Folder to scan for files (processes all non-hidden regular files without DICOM pre-filtering; skips hidden `.*` files and directories) |
+| `-o`, `--output-folder` | Current `CWD` | Directory to save `{sop_uid}.{status}.{iod,element,pixel}.csv` files (created automatically if absent) |
+| `--recursive` / `--no-recursive` | `--recursive` | Recurse into subdirectories when using `-i` / `--input-folder` |
+| `--redact-phi` / `--no-redact-phi` | `GOSMART_DCK_REDACT_PHI` (`true`) | Mask PS3.15 PHI values as `[REDACTED]` in `element.csv` output |
+| `--evaluate-pixels` / `--no-evaluate-pixels` | `--evaluate-pixels` | Run Stage 4 pixel decoding and `ImageQualityGate` checks |
+| `--dictionary-url` | `GOSMART_DCK_DICTIONARY_BASE_URL` | Override the GoSmart Dictionary Service base URL |
+| `-v`, `--verbose` | `false` | Show expanded per-file non-PHI diagnostic findings in console output |
+| `--version` | — | Show `gosmart-dck` version and exit |
+
+Exit codes: `0` when all validated files are `ok` or `warn` (or when an input folder has no eligible files), `1` when one or more files have status `error`, and `2` on invalid CLI arguments or missing paths.
+
 ### Unified Validation REST API (`/api/v1/validate`)
 
 `gosmart-dck` exposes a unified validation interface supporting `multipart/form-data` DICOM file streams, local `file://` / sandboxed filesystem paths, remote `http(s)://` download URIs, or combined submissions in a single request. Tracked in-memory `pydicom.Dataset` objects and inline UTF-8 CSV report strings (`iod_csv`, `element_csv`, `pixel_csv`) are managed ephemerally by `StorageManager` without exposing local filesystem paths:
