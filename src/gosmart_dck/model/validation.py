@@ -9,6 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from gosmart_dck.model.pixel import FrameAssessment, QualityGateSummary
 
 
+class DiagnosticSeverity(StrEnum):
+    """Severity level for compiler-style notices and diagnostics."""
+
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
 class ComplianceStatus(StrEnum):
     """Compliance outcome status emitted across IOD and Data Element checks."""
 
@@ -194,6 +202,20 @@ class InlineCsvStreams(BaseModel):
     pixel_csv: str | None = None
 
 
+class DiagnosticNotice(BaseModel):
+    """Zero-PHI informational or policy notice emitted during validation (e.g. skipped optional checks)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    severity: DiagnosticSeverity = DiagnosticSeverity.INFO
+    stage: str = "Stage 3 (Element)"
+    tag: str = ""
+    keyword: str = ""
+    detail: str
+    help_text: str = ""
+
+
 class FileValidationResult(BaseModel):
     """End-to-end 4-stage compliance validation result for a single DICOM instance."""
 
@@ -209,6 +231,7 @@ class FileValidationResult(BaseModel):
     dictionary_version: str = "unknown"
     phi_redacted: bool = True
     warnings: tuple[str, ...] = ()
+    info_notices: tuple[DiagnosticNotice, ...] = ()
     part10: Part10Assessment
     iod_assessments: tuple[IodAssessment, ...] = ()
     element_assessments: tuple[ElementAssessment, ...] = ()
@@ -230,6 +253,7 @@ class BatchValidationResult(BaseModel):
     dictionary_version: str = "unknown"
     phi_redacted: bool = True
     warnings: tuple[str, ...] = ()
+    info_notices: tuple[DiagnosticNotice, ...] = ()
     instances_evaluated: int = Field(default=0, ge=0)
     part10_valid_count: int = Field(default=0, ge=0)
     iod_pass_count: int = Field(default=0, ge=0)

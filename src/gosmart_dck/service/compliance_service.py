@@ -15,6 +15,7 @@ from gosmart_dck.model.storage import CsvReportStreams, ResourceAnalysisStatus, 
 from gosmart_dck.model.validation import (
     BatchValidationResult,
     ComplianceStatus,
+    DiagnosticNotice,
     ElementAssessment,
     FileValidationResult,
     InlineCsvStreams,
@@ -73,18 +74,18 @@ class ComplianceValidator:
         self._dictionary_client = dictionary_client
         self._part10_service = part10_service or Part10ValidatorService()
         self._iod_service = iod_service or IodValidatorService(dictionary_client=self._dictionary_client)
-        self._element_service = element_service or ElementValidatorService(dictionary_client=self._dictionary_client)
+        self._element_service = element_service or ElementValidatorService(
+            dictionary_client=self._dictionary_client,
+            patient_name_policy=self._settings.PATIENT_NAME_POLICY,
+        )
         self._pixel_decoder = pixel_decoder or PixelDecoderService()
         self._pixel_gate = pixel_gate or ImageQualityGateService()
         self._series_aggregator = series_aggregator or SeriesBoundaryAggregatorService()
         self._report_writer = report_writer or CsvReportWriterService(settings=self._settings)
 
-    def _resolve_dictionary_version(self) -> tuple[str, str | None]:
-        try:
-            health = self._dictionary_client.get_health()
-            return health.dictionary_version, None
-        except DictionaryServiceError as exc:
-            return "unavailable", f"GoSmart Dictionary Service unreachable ({exc}); used local pydicom fallback."
+    def _resolve_dictionary_version(self) -> str:
+        health = self._dictionary_client.get_health()
+        return health.dictionary_version
 
     def validate_file(
         self,
@@ -98,12 +99,10 @@ class ComplianceValidator:
         expires_at = now + timedelta(seconds=self._settings.REPORT_TTL_SEC)
         file_name = source.name if isinstance(source, Path) else ""
 
-        dict_version, dict_warning = self._resolve_dictionary_version()
+        dict_version = self._resolve_dictionary_version()
         part10, dataset = self._part10_service.validate(source)
 
         warnings_list: list[str] = []
-        if dict_warning:
-            warnings_list.append(dict_warning)
         for finding in part10.findings:
             if finding.severity == ComplianceStatus.WARN:
                 warnings_list.append(finding.detail)
@@ -140,7 +139,7 @@ class ComplianceValidator:
                 report_paths=report_paths,
             )
 
-        iod_rows, elem_rows, frame_rows = self._evaluate_stages_2_to_4(
+        iod_rows, elem_rows, elem_notices, frame_rows = self._evaluate_stages_2_to_4(
             dataset=dataset,
             run_id=run_id,
             file_name=file_name,
@@ -177,6 +176,7 @@ class ComplianceValidator:
             dictionary_version=dict_version,
             phi_redacted=opts.redact_phi,
             warnings=tuple(dict.fromkeys(warnings_list)),
+            info_notices=elem_notices,
             part10=part10,
             iod_assessments=iod_rows,
             element_assessments=elem_rows,
@@ -198,8 +198,8 @@ class ComplianceValidator:
         expires_at = now + timedelta(seconds=self._settings.REPORT_TTL_SEC)
 
         paths = self._discover_paths(sources, recursive=opts.recursive)
-        dict_version, dict_warning = self._resolve_dictionary_version()
-        batch_warnings: list[str] = [dict_warning] if dict_warning else []
+        dict_version = self._resolve_dictionary_version()
+        batch_warnings: list[str] = []
 
         per_file_options = opts.model_copy(update={"write_csv_reports": False, "run_id": run_id})
         initial_results: list[FileValidationResult] = [self.validate_file(path, per_file_options) for path in paths]
@@ -217,6 +217,7 @@ class ComplianceValidator:
         final_file_results: list[FileValidationResult] = []
         all_iod: list[IodAssessment] = []
         all_elem: list[ElementAssessment] = []
+        all_info_notices: list[DiagnosticNotice] = []
 
         for idx, res in enumerate(initial_results):
             start, end = frame_slices[idx]
@@ -238,6 +239,7 @@ class ComplianceValidator:
             final_file_results.append(updated_res)
             all_iod.extend(updated_res.iod_assessments)
             all_elem.extend(updated_res.element_assessments)
+            all_info_notices.extend(updated_res.info_notices)
 
         batch_streams = self._report_writer.render_csv_streams(
             run_id=run_id,
@@ -274,6 +276,7 @@ class ComplianceValidator:
             dictionary_version=dict_version,
             phi_redacted=opts.redact_phi,
             warnings=tuple(batch_warnings),
+            info_notices=tuple(dict.fromkeys(all_info_notices)),
             instances_evaluated=len(final_file_results),
             part10_valid_count=part10_valid,
             iod_pass_count=iod_pass,
@@ -300,7 +303,7 @@ class ComplianceValidator:
         if not items:
             raise ReportNotFoundError(f"Validation run '{run_id}' was not found in StorageManager.")
 
-        _, dict_warning = self._resolve_dictionary_version()
+        self._resolve_dictionary_version()
 
         staged: list[
             tuple[
@@ -329,15 +332,13 @@ class ComplianceValidator:
                     has_preamble=item.has_preamble,
                     has_dicm_magic=item.has_dicm_magic,
                 )
-                iod_rows, elem_rows, frame_rows = self._evaluate_stages_2_to_4(
+                iod_rows, elem_rows, _, frame_rows = self._evaluate_stages_2_to_4(
                     dataset=item.dataset,
                     run_id=run_id,
                     file_name=item.source_label,
                     options=opts,
                 )
                 merged_warnings = list(item.warnings)
-                if dict_warning and dict_warning not in merged_warnings:
-                    merged_warnings.append(dict_warning)
                 for finding in part10.findings:
                     if finding.severity in (ComplianceStatus.WARN, ComplianceStatus.FAIL):
                         if finding.detail not in merged_warnings and finding.code != "MISSING_PART10_PREAMBLE":
@@ -352,6 +353,8 @@ class ComplianceValidator:
                         tuple(merged_warnings),
                     )
                 )
+            except DictionaryServiceError:
+                raise
             except Exception as exc:  # pragma: no cover - per-item fault isolation
                 logger.warning(
                     "dicom_analysis_item_failed",
@@ -418,9 +421,14 @@ class ComplianceValidator:
         run_id: str,
         file_name: str,
         options: ValidationOptions,
-    ) -> tuple[tuple[IodAssessment, ...], tuple[ElementAssessment, ...], tuple[FrameAssessment, ...]]:
+    ) -> tuple[
+        tuple[IodAssessment, ...],
+        tuple[ElementAssessment, ...],
+        tuple[DiagnosticNotice, ...],
+        tuple[FrameAssessment, ...],
+    ]:
         ciod, iod_rows = self._iod_service.validate(dataset, run_id=run_id, file_name=file_name)
-        elem_rows = self._element_service.validate(
+        elem_rows, elem_notices = self._element_service.validate_with_notices(
             dataset,
             run_id=run_id,
             ciod=ciod,
@@ -429,7 +437,7 @@ class ComplianceValidator:
         frame_rows = (
             self._pixel_decoder.decode_and_evaluate(dataset, self._pixel_gate) if options.evaluate_pixels else ()
         )
-        return iod_rows, elem_rows, frame_rows
+        return iod_rows, elem_rows, elem_notices, frame_rows
 
     @staticmethod
     def _discover_paths(sources: Path | Sequence[Path], *, recursive: bool) -> tuple[Path, ...]:

@@ -20,11 +20,11 @@ Bi-directional traceability linking all 33 normative Software Requirements ([`gs
 | Requirement ID (SRS) | Requirement Title | Design Section (SDS / CYB / SEC) | Hazard ID (RMF) | Verification Case (VVP) | Status |
 | :--- | :--- | :--- | :---: | :--- | :---: |
 | **REQ-FUN-001** | DICOM Part-10 File Preamble & Framing Validation | `SDS §2.2, §4.2.1` | `HAZ-001` | `TC-P10-001`, `TC-P10-002` | Implemented |
-| **REQ-FUN-002** | SOP Class & Composite IOD Module Conformance | `SDS §2.2, §4.2.2` | `HAZ-001` | `TC-IOD-001`, `TC-GEN-001` | Implemented (Fail-fast update pending) |
+| **REQ-FUN-002** | SOP Class & Composite IOD Module Conformance | `SDS §2.2, §4.2.2` | `HAZ-001` | `TC-IOD-001`, `TC-GEN-001` | Implemented (Fail-fast verified) |
 | **REQ-FUN-003** | Functional Group & Nested Attribute Macro Conformance | `SDS §2.2, §4.2.2` | `HAZ-001` | `TC-IOD-002` | Implemented |
 | **REQ-FUN-004** | Deterministic Conditionality & Unverified Prose Handling | `SDS §4.2.2` | `HAZ-002` | `TC-IOD-003`, `TC-GEN-001` | Implemented |
 | **REQ-FUN-005** | Data Element Presence & Requirement Type Validation | `SDS §4.2.3` | `HAZ-001` | `TC-ELM-001`, `TC-GEN-001` | Implemented |
-| **REQ-FUN-006** | Data Element VR, VM, Length, PatientName & Character Set Validation | `SDS §4.1.1, §4.2.3` | `HAZ-001` | `TC-ELM-002`, `TC-ELM-004`, `TC-GEN-001` | In Progress (`PN` policy pending) |
+| **REQ-FUN-006** | Data Element VR, VM, Length, PatientName & Character Set Validation | `SDS §4.1.1, §4.2.3` | `HAZ-001` | `TC-ELM-002`, `TC-ELM-004`, `TC-GEN-001` | Implemented (`PN` policy verified) |
 | **REQ-FUN-007** | Value Domain, Coded Terminology (`CID`) & Private Tag Validation | `SDS §4.2.3` | `HAZ-001` | `TC-ELM-003`, `TC-GEN-001` | Implemented |
 | **REQ-FUN-008** | Transfer Syntax Pixel Decoding & Buffer Geometry Validation | `SDS §4.3.1`; `CYB §2` | `HAZ-003` | `TC-PIX-001`, `TC-GEN-001` | Implemented |
 | **REQ-FUN-009** | Deterministic Grayscale & Structural Frame Integrity Gate | `SDS §4.3.2` | `HAZ-003` | `TC-PIX-002`, `TC-PIX-003`, `TC-GEN-001` | Implemented |
@@ -35,12 +35,12 @@ Bi-directional traceability linking all 33 normative Software Requirements ([`gs
 | **REQ-FUN-014** | Ephemeral `StorageManager` TTL, Capacity Eviction & Explicit Cleanup | `SDS §4.4`; `CYB §3.1` | `HAZ-004`, `HAZ-007` | `TC-RPT-002` | Implemented (`StorageManager`) |
 | **REQ-FUN-015** | Industrial-Strength Structured Logging (`structlog`) | `SDS §4.1.3`; `CYB §1.2` | `HAZ-004`, `HAZ-010` | `TC-LOG-001` | Implemented (`core/logging.py`) |
 | **REQ-FUN-016** | 7-Day Auto-Rotating Application File Logging | `SDS §4.1.3`; `CYB §3.1` | `HAZ-004` | `TC-LOG-002` | Implemented (`core/logging.py`) |
-| **REQ-FUN-017** | Pydantic v2 Schema Validation & Standardized Configuration | `SDS §4.1.1`; `CYB §2` | `HAZ-008` | `TC-CFG-001` | Implemented (`PATIENT_NAME_POLICY` pending) |
-| **REQ-FUN-018** | Controlled DICOM Failure Corpus Generator & QA Verification Harness | `SDS §4.5` | `HAZ-001`, `HAZ-003` | `TC-GEN-001` | Planned |
+| **REQ-FUN-017** | Pydantic v2 Schema Validation & Standardized Configuration | `SDS §4.1.1`; `CYB §2` | `HAZ-008` | `TC-CFG-001` | Implemented (`PATIENT_NAME_POLICY` verified) |
+| **REQ-FUN-018** | Controlled DICOM Failure Corpus Generator & QA Verification Harness | `SDS §4.5` | `HAZ-001`, `HAZ-003` | `TC-GEN-001` | Implemented (`tests/harness/`) |
 | **REQ-INT-001** | Importable Python SDK Interface for GoSmart Graphite | `SDS §2.2, §2.3`; `SEC §2` | `HAZ-010` | `TC-SDK-001`, `TC-DIC-003` | Implemented |
 | **REQ-INT-002** | FastAPI REST Service & Unified `/api/v1/validate` Router | `SDS §2.2, §2.3` | — | `TC-PKG-001`, `TC-API-001`, `TC-API-002`, `TC-DIC-003` | Implemented |
-| **REQ-INT-003** | Mandatory GoSmart Dictionary Service REST Client Abstraction | `SDS §3.1, §3.2` | `HAZ-009` | `TC-DIC-001`, `TC-DIC-003` | Fail-fast enforcement pending |
-| **REQ-INT-004** | Terminal Command-Line Interface (`gosmart-dck`) & Compiler-Style Diagnostics | `SDS §2.2, §2.3, §4.5` | `HAZ-004`, `HAZ-010` | `TC-CLI-001`, `TC-DIC-003` | In Progress (Compiler diagnostics + log file pending) |
+| **REQ-INT-003** | Mandatory GoSmart Dictionary Service REST Client Abstraction | `SDS §3.1, §3.2` | `HAZ-009` | `TC-DIC-001`, `TC-DIC-003` | Implemented (Fail-fast verified) |
+| **REQ-INT-004** | Terminal Command-Line Interface (`gosmart-dck`) & Compiler-Style Diagnostics | `SDS §2.2, §2.3, §4.5` | `HAZ-004`, `HAZ-010` | `TC-CLI-001`, `TC-DIC-003` | Implemented (Compiler diagnostics + log verified) |
 | **REQ-PERF-001** | Sub-Millisecond Deterministic Frame Inspection Throughput | `SDS §4.3.2` | `HAZ-007` | `TC-PRF-001` | Implemented |
 | **REQ-PERF-002** | Version-Keyed In-Memory Dictionary Caching | `SDS §3.2` | `HAZ-009` | `TC-DIC-002` | Implemented |
 | **REQ-PERF-003** | Non-Blocking Execution & Bounded Ephemeral Memory | `SDS §4.3.1, §4.4` | `HAZ-007` | `TC-PRF-003`, `TC-API-002` | Implemented |

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pydicom
@@ -494,6 +495,7 @@ def test_cli_input_folder_skips_hidden_handles_non_dicom_and_writes_to_output_fo
             f"{uid_warn}.warn.iod.csv",
             f"{uid_warn}.warn.element.csv",
             f"{uid_warn}.warn.pixel.csv",
+            "gosmart_dck_diagnostics.log",
             "not_a_dicom.error.iod.csv",
             "not_a_dicom.error.element.csv",
             "not_a_dicom.error.pixel.csv",
@@ -505,6 +507,7 @@ def test_cli_input_folder_skips_hidden_handles_non_dicom_and_writes_to_output_fo
     assert ".hidden_slice.dcm" not in console_out
     assert "inside_hidden.dcm" not in console_out
     assert "DICOM_PARSE_FAILURE" in console_out
+    assert (out_dir / "gosmart_dck_diagnostics.log").is_file()
 
 
 def test_cli_non_recursive_folder_scan(tmp_path: Path) -> None:
@@ -538,6 +541,7 @@ def test_cli_non_recursive_folder_scan(tmp_path: Path) -> None:
             f"{uid_top}.ok.iod.csv",
             f"{uid_top}.ok.element.csv",
             f"{uid_top}.ok.pixel.csv",
+            "gosmart_dck_diagnostics.log",
         ]
     )
 
@@ -576,6 +580,7 @@ def test_cli_argument_validation_and_help_flags(tmp_path: Path) -> None:
     assert help_res.exit_code == 0
     assert "--input-folder" in help_res.output
     assert "--output-folder" in help_res.output
+    assert "--diagnostic-log" in help_res.output
     assert "--inputFolder" not in help_res.output
     assert "--outputFolder" not in help_res.output
 
@@ -643,6 +648,7 @@ def test_typer_cli_runner_end_to_end_single_and_folder(
     assert (out_dir / f"{sop_uid}.ok.iod.csv").is_file()
     assert (out_dir / f"{sop_uid}.ok.element.csv").is_file()
     assert (out_dir / f"{sop_uid}.ok.pixel.csv").is_file()
+    assert (out_dir / "gosmart_dck_diagnostics.log").is_file()
 
     # Folder mode with pixel evaluation enabled -> ALL_BLACK triggers BAD -> error (exit 1)
     out_dir_err = tmp_path / "out_err"
@@ -653,3 +659,106 @@ def test_typer_cli_runner_end_to_end_single_and_folder(
     assert res_err.exit_code == 1
     assert (out_dir_err / f"{sop_uid}.error.pixel.csv").is_file()
     assert "ALL_BLACK" in res_err.output
+    assert "= help:" in res_err.output
+
+
+def test_cli_dictionary_outage_fails_fast_with_compiler_diagnostic(tmp_path: Path) -> None:
+    from gosmart_dck.core.exceptions import DictionaryServiceError
+
+    class _DownDict:
+        def get_health(self) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_ciod_specification(self, sop_class_uid: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_container_elements(self, container_id: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_element_dictionary_entry(self, tag: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_context_group(self, cid: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+    dcm_path = _write_synthetic_ct(tmp_path / "in" / "slice.dcm", sop_instance_uid="1.2.3.401")
+    out_dir = tmp_path / "out"
+    cfg = Settings(_env_file=None, DICTIONARY_BASE_URL="http://localhost:9999")  # type: ignore[call-arg]
+    validator = ComplianceValidator(dictionary_client=_DownDict(), settings=cfg)
+
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    code = execute_cli_validation(
+        input_file=dcm_path,
+        output_folder=out_dir,
+        settings=cfg,
+        validator=validator,
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_buf, force_terminal=False, width=160),
+        err_console=Console(file=err_buf, force_terminal=False, width=160),
+    )
+
+    assert code == 1
+    err_text = err_buf.getvalue()
+    assert "error[DICTIONARY_SERVICE_UNAVAILABLE]" in err_text
+    assert "= help:" in err_text
+    assert "http://localhost:9999" in err_text
+    assert not (out_dir / "gosmart_dck_diagnostics.log").exists()
+
+
+def test_cli_compiler_diagnostics_console_log_and_pn_policies(tmp_path: Path) -> None:
+    from gosmart_dck.core.config import PatientNamePolicy
+
+    dcm_path = _write_synthetic_ct(tmp_path / "pn_case.dcm", sop_instance_uid="1.2.3.402")
+    ds = pydicom.dcmread(dcm_path)
+    ds.PatientName = "SECRET_PHI_NAME"
+    ds.save_as(dcm_path)
+
+    # 1. standard policy -> ok + info[PN_EXTENDED_CHECK_SKIPPED] in console & custom log
+    out_std = tmp_path / "out_std"
+    custom_log = tmp_path / "custom" / "diag.log"
+    cfg_std = Settings(_env_file=None, PATIENT_NAME_POLICY=PatientNamePolicy.STANDARD)  # type: ignore[call-arg]
+    out_buf = io.StringIO()
+    code_std = execute_cli_validation(
+        input_file=dcm_path,
+        output_folder=out_std,
+        diagnostic_log=custom_log,
+        redact_phi=False,
+        settings=cfg_std,
+        validator=ComplianceValidator(dictionary_client=_make_mock_ct_client(), settings=cfg_std),
+        report_writer=CsvReportWriterService(settings=cfg_std),
+        console=Console(file=out_buf, force_terminal=False, width=160),
+        err_console=Console(file=io.StringIO(), force_terminal=False, width=160),
+    )
+    assert code_std == 0
+    console_std = out_buf.getvalue()
+    log_std = custom_log.read_text(encoding="utf-8")
+    for text in (console_std, log_std):
+        assert "info[PN_EXTENDED_CHECK_SKIPPED]" in text
+        assert "= help:" in text
+        assert "SECRET_PHI_NAME" not in text
+
+    # 2. strict policy -> exit 1 + error[PN_MISSING_FULL_NAME] in console & default log
+    out_strict = tmp_path / "out_strict"
+    cfg_strict = Settings(_env_file=None, PATIENT_NAME_POLICY=PatientNamePolicy.STRICT)  # type: ignore[call-arg]
+    out_buf_strict = io.StringIO()
+    code_strict = execute_cli_validation(
+        input_file=dcm_path,
+        output_folder=out_strict,
+        redact_phi=False,
+        settings=cfg_strict,
+        validator=ComplianceValidator(dictionary_client=_make_mock_ct_client(), settings=cfg_strict),
+        report_writer=CsvReportWriterService(settings=cfg_strict),
+        console=Console(file=out_buf_strict, force_terminal=False, width=160),
+        err_console=Console(file=io.StringIO(), force_terminal=False, width=160),
+    )
+    assert code_strict == 1
+    default_log = out_strict / "gosmart_dck_diagnostics.log"
+    assert default_log.is_file()
+    log_strict = default_log.read_text(encoding="utf-8")
+    console_strict = out_buf_strict.getvalue()
+    for text in (console_strict, log_strict):
+        assert "error[PN_MISSING_FULL_NAME]" in text
+        assert "= help:" in text
+        assert "PN_EXTENDED_CHECK_SKIPPED" not in text
+        assert "SECRET_PHI_NAME" not in text

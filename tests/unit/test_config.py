@@ -13,6 +13,7 @@ from gosmart_dck import __version__
 from gosmart_dck.core.config import (
     _ROOT_ENV_FILE,
     _TESTS_ENV_FILE,
+    PatientNamePolicy,
     Settings,
     _resolve_env_files,
     get_settings,
@@ -45,6 +46,7 @@ def test_default_settings_security_and_logging() -> None:
         assert settings.REPORT_DIR == "./reports"
         assert settings.REPORT_TTL_SEC == 86400
         assert settings.REDACT_PHI is True
+        assert settings.PATIENT_NAME_POLICY == PatientNamePolicy.STANDARD
         assert settings.DICTIONARY_BASE_URL == "https://ds.gosmart.health"
         assert settings.DICTIONARY_API_KEY is None
         assert settings.DICTIONARY_TIMEOUT_SEC == 10.0
@@ -77,6 +79,7 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         "GOSMART_DCK_STORAGE_MAX_MEMORY_MB": "512",
         "GOSMART_DCK_RELEASE_DATASET_AFTER_ANALYSIS": "true",
         "GOSMART_DCK_REDACT_PHI": "false",
+        "GOSMART_DCK_PATIENT_NAME_POLICY": " STRICT ",
         "GOSMART_DCK_DICTIONARY_BASE_URL": "https://dict.internal.local:8443",
         "GOSMART_DCK_DICTIONARY_API_KEY": "gs_dict_super_secret_token",
         "GOSMART_DCK_DICTIONARY_TIMEOUT_SEC": "15.5",
@@ -103,6 +106,7 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         assert settings.STORAGE_MAX_MEMORY_MB == 512
         assert settings.RELEASE_DATASET_AFTER_ANALYSIS is True
         assert settings.REDACT_PHI is False
+        assert settings.PATIENT_NAME_POLICY == PatientNamePolicy.STRICT
         assert settings.DICTIONARY_BASE_URL == "https://dict.internal.local:8443"
         assert settings.DICTIONARY_API_KEY is not None
         assert settings.DICTIONARY_API_KEY.get_secret_value() == "gs_dict_super_secret_token"
@@ -112,6 +116,12 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         assert settings.LOG_FORMAT == "console"
         assert settings.LOG_ROTATION_DAYS == 14
         assert settings.LOG_BACKUP_COUNT == 4
+
+
+def test_patient_name_policy_rejects_invalid_value() -> None:
+    with patch.dict(os.environ, {"GOSMART_DCK_PATIENT_NAME_POLICY": "lenient"}, clear=True):
+        with pytest.raises(ValidationError):
+            _settings_with_env_file(_env_file=None)
 
 
 def test_allowed_input_dirs_json_array_parsing() -> None:

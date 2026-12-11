@@ -9,8 +9,14 @@ import typer
 from rich.console import Console
 
 from gosmart_dck import __version__
+from gosmart_dck.cli.diagnostics import (
+    extract_diagnostics,
+    format_dictionary_unavailable_diagnostic,
+    write_diagnostic_log_file,
+)
 from gosmart_dck.cli.formatter import render_diagnosis_summary, render_empty_folder_notice
 from gosmart_dck.core.config import Settings, get_settings
+from gosmart_dck.core.exceptions import DictionaryServiceError
 from gosmart_dck.model.validation import (
     FileValidationResult,
     InstanceCsvPaths,
@@ -46,6 +52,7 @@ def execute_cli_validation(
     input_file: Path | None = None,
     input_folder: Path | None = None,
     output_folder: Path | None = None,
+    diagnostic_log: Path | None = None,
     recursive: bool = True,
     redact_phi: bool | None = None,
     evaluate_pixels: bool = True,
@@ -57,11 +64,11 @@ def execute_cli_validation(
     console: Console | None = None,
     err_console: Console | None = None,
 ) -> int:
-    """Execute CLI DICOM validation, write per-instance CSVs, render Rich summary, and return exit code.
+    """Execute CLI DICOM validation, write per-instance CSVs + diagnostic log, and return exit code.
 
     Exit codes:
     - ``0``: Validation completed with no ``error`` files (all ``ok``/``warn``, or empty folder).
-    - ``1``: Validation completed with one or more files classified as ``error``.
+    - ``1``: Validation completed with ``error`` files or mandatory Dictionary Service was unreachable.
     - ``2``: Invalid CLI arguments or missing/invalid input path.
     """
     out_console = console or Console()
@@ -97,7 +104,7 @@ def execute_cli_validation(
             return 2
         if not resolved_target.is_dir():
             error_console.print(
-                f"[bold red]Error:[/bold red] '{input_folder}' is not a directory. "
+                f"[bold red]Error:[/bold red] '{input_folder}' is a directory-only flag. "
                 "Pass a single file directly without -i/--input-folder."
             )
             return 2
@@ -131,21 +138,31 @@ def execute_cli_validation(
     dictionary_version: str
     run_warnings: tuple[str, ...]
 
-    if is_folder_mode:
-        batch_result = active_validator.validate_batch(resolved_target, options=options)
-        if batch_result.instances_evaluated == 0:
-            render_empty_folder_notice(out_console, input_folder=resolved_target, output_dir=output_dir)
-            return 0
-        results = batch_result.file_results
-        run_id = batch_result.run_id
-        dictionary_version = batch_result.dictionary_version
-        run_warnings = batch_result.warnings
-    else:
-        single_result = active_validator.validate_file(resolved_target, options=options)
-        results = (single_result,)
-        run_id = single_result.run_id
-        dictionary_version = single_result.dictionary_version
-        run_warnings = single_result.warnings
+    try:
+        if is_folder_mode:
+            batch_result = active_validator.validate_batch(resolved_target, options=options)
+            if batch_result.instances_evaluated == 0:
+                render_empty_folder_notice(out_console, input_folder=resolved_target, output_dir=output_dir)
+                return 0
+            results = batch_result.file_results
+            run_id = batch_result.run_id
+            dictionary_version = batch_result.dictionary_version
+            run_warnings = batch_result.warnings
+        else:
+            single_result = active_validator.validate_file(resolved_target, options=options)
+            results = (single_result,)
+            run_id = single_result.run_id
+            dictionary_version = single_result.dictionary_version
+            run_warnings = single_result.warnings
+    except DictionaryServiceError as exc:
+        error_console.print(
+            format_dictionary_unavailable_diagnostic(
+                str(exc),
+                dictionary_url=cfg.DICTIONARY_BASE_URL,
+            ),
+            markup=False,
+        )
+        return 1
 
     used_stems: set[str] = set()
     written_paths: list[InstanceCsvPaths] = []
@@ -158,6 +175,17 @@ def execute_cli_validation(
             used_stems=used_stems,
         )
         written_paths.append(paths)
+
+    diagnostics = extract_diagnostics(results, written_paths)
+    requested_log_path = diagnostic_log if diagnostic_log is not None else output_dir / "gosmart_dck_diagnostics.log"
+    written_log_path = write_diagnostic_log_file(
+        requested_log_path,
+        run_id=run_id,
+        input_target=resolved_target,
+        dictionary_version=dictionary_version,
+        patient_name_policy=cfg.PATIENT_NAME_POLICY.value,
+        diagnostics=diagnostics,
+    )
 
     elapsed_sec = time.perf_counter() - started
     render_diagnosis_summary(
@@ -172,6 +200,9 @@ def execute_cli_validation(
         phi_redacted=effective_redact_phi,
         warnings=run_warnings,
         verbose=verbose,
+        patient_name_policy=cfg.PATIENT_NAME_POLICY.value,
+        diagnostic_log_path=written_log_path,
+        diagnostics=diagnostics,
     )
 
     has_errors = any(item.status == InstanceStatus.ERROR for item in written_paths)
@@ -205,6 +236,16 @@ def run(
             help=(
                 "Directory to save {sop_uid}.{status}.{iod,element,pixel}.csv reports "
                 "(defaults to current working directory)."
+            ),
+        ),
+    ] = None,
+    diagnostic_log: Annotated[
+        Path | None,
+        typer.Option(
+            "--diagnostic-log",
+            help=(
+                "Optional path to write the plain-text compiler diagnostic log "
+                "(defaults to <output-folder>/gosmart_dck_diagnostics.log)."
             ),
         ),
     ] = None,
@@ -260,6 +301,7 @@ def run(
         input_file=input_file,
         input_folder=input_folder,
         output_folder=output_folder,
+        diagnostic_log=diagnostic_log,
         recursive=recursive,
         redact_phi=redact_phi,
         evaluate_pixels=evaluate_pixels,

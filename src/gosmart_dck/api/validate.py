@@ -16,6 +16,7 @@ from gosmart_dck.api.dependencies import (
     get_storage_manager,
 )
 from gosmart_dck.core.config import Settings
+from gosmart_dck.core.exceptions import DictionaryServiceError
 from gosmart_dck.core.logging import bind_log_context, get_logger, unbind_log_context
 from gosmart_dck.model.storage import RunOverallStatus, UriValidateRequest, ValidateRunResponse
 from gosmart_dck.model.validation import ValidationOptions
@@ -278,6 +279,15 @@ async def validate_dicom(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail="Unsupported Content-Type. Use 'multipart/form-data' or 'application/json'.",
         )
+    except DictionaryServiceError as exc:
+        logger.warning("api_dictionary_service_unavailable", error_type=type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "GoSmart Dictionary Service is required and currently unavailable. "
+                f"Verify GOSMART_DCK_DICTIONARY_BASE_URL ({settings.DICTIONARY_BASE_URL})."
+            ),
+        ) from exc
     finally:
         unbind_log_context("request_id")
 

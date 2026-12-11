@@ -9,8 +9,12 @@ from rich.table import Table
 from rich.text import Text
 
 from gosmart_dck import __version__
+from gosmart_dck.cli.diagnostics import (
+    CompilerDiagnostic,
+    extract_diagnostics,
+    render_compiler_diagnostics_console,
+)
 from gosmart_dck.core.disclaimers import NON_CLINICAL_NOTICE
-from gosmart_dck.model.pixel import DecodeStatus, GateStatus
 from gosmart_dck.model.validation import (
     ComplianceStatus,
     FileValidationResult,
@@ -84,8 +88,11 @@ def render_diagnosis_summary(
     phi_redacted: bool,
     warnings: Sequence[str] = (),
     verbose: bool = False,
+    patient_name_policy: str = "standard",
+    diagnostic_log_path: Path | None = None,
+    diagnostics: Sequence[CompilerDiagnostic] | None = None,
 ) -> None:
-    """Render a zero-PHI Rich console summary of validation outcomes and written CSV files."""
+    """Render a zero-PHI Rich console summary of validation outcomes, written CSV files, and compiler diagnostics."""
     console.print(f"[dim]{NON_CLINICAL_NOTICE}[/dim]")
 
     ok_count = sum(1 for item in written_paths if item.status == InstanceStatus.OK)
@@ -99,6 +106,7 @@ def render_diagnosis_summary(
         f"[bold]Input:[/bold] {input_target}",
         f"[bold]Output Folder:[/bold] {output_dir}",
         f"[bold]Dictionary Version:[/bold] {dictionary_version}   "
+        f"[bold]PatientName Policy:[/bold] {patient_name_policy}   "
         f"[bold]PHI Redaction:[/bold] {'ON' if phi_redacted else 'OFF'}   "
         f"[bold]Elapsed:[/bold] {elapsed_sec:.2f}s",
         f"[bold]Files:[/bold] {len(results)}   "
@@ -107,6 +115,9 @@ def render_diagnosis_summary(
         f"[red]ERROR: {error_count}[/red]   "
         f"[bold]Frames:[/bold] {total_frames}",
     ]
+    if diagnostic_log_path is not None:
+        header_lines.append(f"[bold]Diagnostic Log:[/bold] {diagnostic_log_path}")
+
     console.print(
         Panel(
             "\n".join(header_lines),
@@ -160,81 +171,11 @@ def render_diagnosis_summary(
 
     console.print(table)
 
-    # Non-PHI diagnostic findings section for files with warn/error (or all details in --verbose mode)
-    _render_findings_section(console, results=results, written_paths=written_paths, verbose=verbose)
-
-
-def _render_findings_section(
-    console: Console,
-    *,
-    results: Sequence[FileValidationResult],
-    written_paths: Sequence[InstanceCsvPaths],
-    verbose: bool,
-) -> None:
-    """Print concise non-PHI diagnostic findings for warned/failed instances."""
-    max_items_per_category = 20 if verbose else 5
-    finding_blocks: list[tuple[str, InstanceStatus, list[str]]] = []
-
-    for res, paths in zip(results, written_paths, strict=True):
-        if paths.status == InstanceStatus.OK and not verbose:
-            continue
-
-        lines: list[str] = []
-        for p10_finding in res.part10.findings:
-            if p10_finding.severity in (ComplianceStatus.FAIL, ComplianceStatus.WARN):
-                tag_suffix = f" {p10_finding.tag}" if p10_finding.tag else ""
-                lines.append(
-                    f"[Part-10 {p10_finding.severity.value}] {p10_finding.code}{tag_suffix}: {p10_finding.detail}"
-                )
-
-        bad_iod = [
-            row
-            for row in res.iod_assessments
-            if row.compliance_status in (ComplianceStatus.FAIL, ComplianceStatus.WARN)
-        ]
-        for row in bad_iod[:max_items_per_category]:
-            lines.append(
-                f"[IOD {row.compliance_status.value}] {row.container_name} ({row.usage}): {row.finding_detail}"
-            )
-        if len(bad_iod) > max_items_per_category:
-            lines.append(f"... and {len(bad_iod) - max_items_per_category} more IOD findings (see .iod.csv)")
-
-        bad_elem = [
-            row
-            for row in res.element_assessments
-            if row.compliance_status in (ComplianceStatus.FAIL, ComplianceStatus.WARN)
-        ]
-        for row in bad_elem[:max_items_per_category]:
-            codes = ",".join(row.error_codes) if row.error_codes else row.compliance_status.value
-            kw = f" {row.keyword}" if row.keyword else ""
-            lines.append(
-                f"[Element {row.compliance_status.value}] {row.tag}{kw} (Type {row.requirement_type.value}): {codes}"
-            )
-        if len(bad_elem) > max_items_per_category:
-            lines.append(f"... and {len(bad_elem) - max_items_per_category} more element findings (see .element.csv)")
-
-        bad_frames = [
-            frame
-            for frame in res.frame_assessments
-            if frame.decode_status == DecodeStatus.ERROR or frame.gate_status in (GateStatus.BAD, GateStatus.SUSPECT)
-        ]
-        for frame in bad_frames[:max_items_per_category]:
-            defects = ",".join(code.value for code in frame.defect_codes) or frame.gate_status.value
-            hint = f" — {frame.remediation_hint}" if frame.remediation_hint else ""
-            lines.append(f"[Pixel {frame.gate_status.value}] frame #{frame.frame_index}: {defects}{hint}")
-        if len(bad_frames) > max_items_per_category:
-            lines.append(f"... and {len(bad_frames) - max_items_per_category} more frame findings (see .pixel.csv)")
-
-        if lines:
-            label = res.file_name or paths.file_stem
-            finding_blocks.append((label, paths.status, lines))
-
-    if not finding_blocks:
-        return
-
-    console.print("\n[bold]Key Diagnostic Findings (non-PHI):[/bold]")
-    for label, status, lines in finding_blocks:
-        style = _STATUS_STYLE[status]
-        console.print(f"  [{style}][{status.value.upper()}][/{style}] [bold]{label}[/bold]")
-        for line in lines:
-            console.print(f"    • {line}")
+    diag_items = diagnostics if diagnostics is not None else extract_diagnostics(results, written_paths)
+    effective_log_path = diagnostic_log_path or (output_dir / "gosmart_dck_diagnostics.log")
+    render_compiler_diagnostics_console(
+        console,
+        diagnostics=diag_items,
+        diagnostic_log_path=effective_log_path,
+        verbose=verbose,
+    )

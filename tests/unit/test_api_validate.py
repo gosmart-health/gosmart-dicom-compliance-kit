@@ -280,3 +280,35 @@ def test_post_validate_request_level_validation_errors() -> None:
         # Empty JSON uris array
         resp_empty_json = client.post("/api/v1/validate", json={"uris": []})
         assert resp_empty_json.status_code == 422
+
+
+def test_post_validate_returns_503_when_dictionary_service_unavailable() -> None:
+    from gosmart_dck.core.exceptions import DictionaryServiceError
+
+    class _UnavailableDict:
+        def get_health(self) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_ciod_specification(self, sop_class_uid: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_container_elements(self, container_id: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_element_dictionary_entry(self, tag: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+        def get_context_group(self, cid: str) -> Any:
+            raise DictionaryServiceError("connection refused")
+
+    settings = _make_settings()
+    app = create_app(settings=settings, dictionary_client=_UnavailableDict())
+
+    with TestClient(app) as client:
+        upload_bytes = build_synthetic_part10_bytes(sop_instance_uid="1.2.3.905")
+        resp = client.post(
+            "/api/v1/validate",
+            files=[("files", ("slice.dcm", upload_bytes, "application/dicom"))],
+        )
+        assert resp.status_code == 503
+        assert "GoSmart Dictionary Service is required" in resp.json()["detail"]

@@ -198,21 +198,21 @@ curl http://127.0.0.1:8082/health
 
 ### 5. Run Validations from the Command Line (CLI)
 
-You can execute the full 4-stage compliance pipeline directly from your terminal using `gosmart-dck` (or `python -m gosmart_dck`) without starting the FastAPI server. The CLI prints a zero-PHI Rich diagnosis summary to the console and writes per-instance RFC 4180 CSV reports named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (`status` in `ok`, `warn`, `error`):
+You can execute the full 4-stage compliance pipeline directly from your terminal using `gosmart-dck` (or `python -m gosmart_dck`) without starting the FastAPI server. An active GoSmart Dictionary Service (`GOSMART_DCK_DICTIONARY_BASE_URL` or `--dictionary-url`) is required; if unreachable, `gosmart-dck` fails fast without silent fallback. The CLI prints a zero-PHI Rich diagnosis summary plus compiler-style diagnostics to the console, saves a plain-text diagnostic log (`<output-folder>/gosmart_dck_diagnostics.log` or `--diagnostic-log`), and writes per-instance RFC 4180 CSV reports named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (`status` in `ok`, `warn`, `error`):
 
 ```bash
-# Minimum use case: single DICOM file, CSVs written to current working directory
+# Minimum use case: single DICOM file, CSVs & diagnostic log written to current working directory
 uv run gosmart-dck ./synthetic_01.dcm
 
-# Scan a directory recursively (skips hidden .* files/dirs) and write CSVs into an output folder
+# Scan a directory recursively (skips hidden .* files/dirs) and write CSVs + log into an output folder
 uv run gosmart-dck -i ./dicom_folder -o ./csv_reports
 
-# Long flags and module invocation
-uv run gosmart-dck --input-folder ./dicom_folder --output-folder ./csv_reports --verbose
+# Long flags, custom diagnostic log path, and module invocation
+uv run gosmart-dck --input-folder ./dicom_folder --output-folder ./csv_reports --diagnostic-log ./diag.log --verbose
 uv run python -m gosmart_dck ./synthetic_01.dcm
 ```
 
-Exit codes: `0` (all files `ok`/`warn` or empty folder), `1` (one or more `error` files), `2` (invalid arguments or missing input path).
+Exit codes: `0` (all files `ok`/`warn` or empty folder), `1` (one or more `error` files or unreachable Dictionary Service), `2` (invalid arguments or missing input path).
 
 ---
 
@@ -232,8 +232,9 @@ Exit codes: `0` (all files `ok`/`warn` or empty folder), `1` (one or more `error
 | `GOSMART_DCK_STORAGE_MAX_ITEMS` | `512` | Maximum tracked resources retained in `StorageManager`. |
 | `GOSMART_DCK_STORAGE_MAX_MEMORY_MB` | `1024` | Maximum aggregate in-memory dataset and CSV footprint in MiB. |
 | `GOSMART_DCK_RELEASE_DATASET_AFTER_ANALYSIS` | `false` | Release in-memory `pydicom.Dataset` immediately after inline CSV generation while keeping CSV streams cached. |
-| `GOSMART_DCK_DICTIONARY_BASE_URL` | `https://ds.gosmart.health` | Base URL for the GoSmart Dictionary Service REST API. |
+| `GOSMART_DCK_DICTIONARY_BASE_URL` | `https://ds.gosmart.health` | Required active base URL for the GoSmart Dictionary Service REST API. |
 | `GOSMART_DCK_DICTIONARY_API_KEY` | *(unset)* | Optional outbound API key (`gs_dict_*`) or Bearer token (masked as `SecretStr`). |
+| `GOSMART_DCK_PATIENT_NAME_POLICY` | `standard` | `(0010,0010)` validation mode: `standard` (PS3.5 syntax only + `info[PN_EXTENDED_CHECK_SKIPPED]`) or `strict` (enforces `Family^Given`, Ideographic & Phonetic groups). |
 | `GOSMART_DCK_REDACT_PHI` | `true` | Mask DICOM PS3.15 PHI values as `"[REDACTED]"` in `element_csv` output. |
 | `GOSMART_DCK_LOG_FORMAT` | `json` | Structured log output format (`json` or `console`). |
 

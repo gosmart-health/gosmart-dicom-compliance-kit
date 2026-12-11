@@ -55,7 +55,10 @@ uv run uvicorn gosmart_dck.main:app --reload
 
 ### Command-Line Interface (`gosmart-dck`)
 
-Run DICOM compliance validations directly from the terminal via `gosmart-dck` (or `python -m gosmart_dck`). The CLI prints a zero-PHI Rich diagnosis summary to the console and saves three RFC 4180 CSV reports per validated file named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (where `{status}` is `ok`, `warn`, or `error`; falls back to the sanitized file stem when `SOPInstanceUID` is absent):
+Run DICOM compliance validations directly from the terminal via `gosmart-dck` (or `python -m gosmart_dck`). The CLI prints a zero-PHI Rich diagnosis summary plus Rust/GCC-style compiler diagnostics to the console, saves a plain-text diagnostic log (`gosmart_dck_diagnostics.log` or `--diagnostic-log`), and writes three RFC 4180 CSV reports per validated file named `{sop_uid}.{status}.iod.csv`, `{sop_uid}.{status}.element.csv`, and `{sop_uid}.{status}.pixel.csv` (where `{status}` is `ok`, `warn`, or `error`; falls back to the sanitized file stem when `SOPInstanceUID` is absent):
+
+> [!IMPORTANT]
+> An active **GoSmart Dictionary Service** (`GOSMART_DCK_DICTIONARY_BASE_URL`, default `https://ds.gosmart.health`) is **required** at runtime for both the CLI and REST API. If the service is unreachable or returns an error, `gosmart-dck` fails fast without degraded fallback (`DictionaryServiceError`, CLI exit code `1`, REST API HTTP `503`).
 
 ```bash
 # 1. Minimum use case: validate a single DICOM file and save CSV reports into current CWD
@@ -66,7 +69,7 @@ uv run gosmart-dck -i ./dicom_folder -o ./reports_out
 
 # 3. Equivalent long options and common flags
 uv run gosmart-dck --input-folder ./dicom_folder --output-folder ./reports_out --no-recursive --verbose
-uv run python -m gosmart_dck ./synthetic_01.dcm -o ./reports_out
+uv run python -m gosmart_dck ./synthetic_01.dcm -o ./reports_out --diagnostic-log ./custom_diag.log
 ```
 
 Key CLI options:
@@ -75,15 +78,16 @@ Key CLI options:
 | :--- | :--- | :--- |
 | `FILE` *(positional)* | *(none)* | Single DICOM file path to validate (outputs CSVs into current `CWD` unless `-o` is provided) |
 | `-i`, `--input-folder` | *(none)* | Folder to scan for files (processes all non-hidden regular files without DICOM pre-filtering; skips hidden `.*` files and directories) |
-| `-o`, `--output-folder` | Current `CWD` | Directory to save `{sop_uid}.{status}.{iod,element,pixel}.csv` files (created automatically if absent) |
+| `-o`, `--output-folder` | Current `CWD` | Directory to save `{sop_uid}.{status}.{iod,element,pixel}.csv` and `gosmart_dck_diagnostics.log` (created automatically if absent) |
+| `--diagnostic-log` | `<output-folder>/gosmart_dck_diagnostics.log` | Override path for the plain-text compiler-style diagnostic log |
 | `--recursive` / `--no-recursive` | `--recursive` | Recurse into subdirectories when using `-i` / `--input-folder` |
 | `--redact-phi` / `--no-redact-phi` | `GOSMART_DCK_REDACT_PHI` (`true`) | Mask PS3.15 PHI values as `[REDACTED]` in `element.csv` output |
 | `--evaluate-pixels` / `--no-evaluate-pixels` | `--evaluate-pixels` | Run Stage 4 pixel decoding and `ImageQualityGate` checks |
-| `--dictionary-url` | `GOSMART_DCK_DICTIONARY_BASE_URL` | Override the GoSmart Dictionary Service base URL |
-| `-v`, `--verbose` | `false` | Show expanded per-file non-PHI diagnostic findings in console output |
+| `--dictionary-url` | `GOSMART_DCK_DICTIONARY_BASE_URL` | Override the GoSmart Dictionary Service base URL (required active service) |
+| `-v`, `--verbose` | `false` | Show all console compiler diagnostics (untruncated) and expanded per-file findings |
 | `--version` | — | Show `gosmart-dck` version and exit |
 
-Exit codes: `0` when all validated files are `ok` or `warn` (or when an input folder has no eligible files), `1` when one or more files have status `error`, and `2` on invalid CLI arguments or missing paths.
+Exit codes: `0` when all validated files are `ok` or `warn` (or when an input folder has no eligible files), `1` when one or more files have status `error` or the GoSmart Dictionary Service is unreachable, and `2` on invalid CLI arguments or missing paths.
 
 ### Unified Validation REST API (`/api/v1/validate`)
 
@@ -110,10 +114,14 @@ curl http://127.0.0.1:8082/api/v1/validate/{run_id}
 curl -X DELETE http://127.0.0.1:8082/api/v1/validate/{run_id}
 ```
 
-Key `GOSMART_DCK_*` ingest & ephemeral storage environment variables:
+Key `GOSMART_DCK_*` ingest, dictionary, validation & ephemeral storage environment variables:
 
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
+| `GOSMART_DCK_DICTIONARY_BASE_URL` | `https://ds.gosmart.health` | Required active GoSmart Dictionary Service REST base URL |
+| `GOSMART_DCK_DICTIONARY_API_KEY` | *(unset)* | Optional outbound API key (`gs_dict_*`) or Bearer token (`SecretStr`) |
+| `GOSMART_DCK_PATIENT_NAME_POLICY` | `standard` | `(0010,0010)` policy: `standard` (PS3.5 syntax only + `info[PN_EXTENDED_CHECK_SKIPPED]`) or `strict` (requires `Family^Given`, Ideographic & Phonetic groups) |
+| `GOSMART_DCK_REDACT_PHI` | `true` | Mask PS3.15 PHI values as `[REDACTED]` in `element.csv` |
 | `GOSMART_DCK_ALLOWED_INPUT_DIRS` | `.` | Allowlisted local directory roots for local paths and `file://` URIs |
 | `GOSMART_DCK_ALLOW_REMOTE_URIS` | `true` | Allow `http://` and `https://` remote DICOM URI downloads |
 | `GOSMART_DCK_ALLOWED_REMOTE_HOSTS` | *(empty)* | Optional comma-separated/JSON hostname allowlist for remote URI fetches |
@@ -135,8 +143,11 @@ Key `GOSMART_DCK_*` ingest & ephemeral storage environment variables:
 # Self-contained offline unit tests
 uv run pytest tests/unit --verbose
 
-# Live integration tests against permanent GoSmart sample CR/MR/US/CT fixtures
+# Live integration tests against permanent GoSmart sample fixtures & ds.gosmart.health
 uv run pytest tests/integration --verbose
+
+# Generate persistent Core + Extended MR DICOM failure fixtures in ./tmp/dicom-failure-fixtures/
+uv run python -m tests.harness.mr_failure_generator
 
 # Code quality and static type checks
 uv run ruff check .

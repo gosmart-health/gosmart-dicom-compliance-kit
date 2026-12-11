@@ -2,6 +2,7 @@
 
 import json
 import sys
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
@@ -25,6 +26,13 @@ def _resolve_env_files() -> tuple[Path, ...]:
     if cwd_env not in (_ROOT_ENV_FILE, _TESTS_ENV_FILE):
         env_files.append(cwd_env)
     return tuple(env_files)
+
+
+class PatientNamePolicy(StrEnum):
+    """Validation policy for DICOM PN (PatientName) attributes."""
+
+    STANDARD = "standard"
+    STRICT = "strict"
 
 
 class Settings(BaseSettings):
@@ -136,6 +144,13 @@ class Settings(BaseSettings):
         default=True,
         description="Mask PS3.15 / PHI attribute values as [REDACTED] in element compliance CSV outputs",
     )
+    PATIENT_NAME_POLICY: PatientNamePolicy = Field(
+        default=PatientNamePolicy.STANDARD,
+        description=(
+            "PN (PatientName) validation policy: 'standard' (PS3.5 syntax only, emits informational notice) "
+            "or 'strict' (enforces Family^Given plus Ideographic and Phonetic component groups)"
+        ),
+    )
 
     # GoSmart Dictionary Service REST Client & Cache Settings
     DICTIONARY_BASE_URL: str = Field(
@@ -227,6 +242,13 @@ class Settings(BaseSettings):
     def _parse_allowed_remote_hosts(cls, value: Any) -> tuple[str, ...]:
         """Parse ALLOWED_REMOTE_HOSTS normalized to lowercase hostnames."""
         return tuple(host.lower() for host in cls._parse_string_sequence(value, "ALLOWED_REMOTE_HOSTS"))
+
+    @field_validator("PATIENT_NAME_POLICY", mode="before")
+    @classmethod
+    def _parse_patient_name_policy(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     def resolved_allowed_input_dirs(self) -> tuple[Path, ...]:
         """Return canonical resolved Path objects for all allowlisted input roots."""

@@ -15,7 +15,6 @@ from models.dictionary import (
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence as DicomSequence
 
-from gosmart_dck.core.exceptions import DictionaryServiceError
 from gosmart_dck.core.logging import get_logger
 from gosmart_dck.core.phi import normalize_dicom_tag
 from gosmart_dck.model.validation import (
@@ -118,30 +117,7 @@ class IodValidatorService:
                 ),
             )
 
-        try:
-            ciod = self._dictionary_client.get_ciod_specification(sop_class_uid)
-        except DictionaryServiceError as exc:
-            logger.warning("iod_dictionary_unavailable", sop_class_uid=sop_class_uid, error=str(exc))
-            return (
-                None,
-                (
-                    IodAssessment(
-                        run_id=run_id,
-                        instance_uid=instance_uid,
-                        series_uid=series_uid,
-                        file_name=file_name,
-                        sop_class_uid=sop_class_uid,
-                        ciod_name="DICTIONARY_UNAVAILABLE",
-                        information_entity="CIOD",
-                        container_type=ContainerType.MODULE,
-                        container_name="CIOD Lookup",
-                        usage="M",
-                        present=True,
-                        compliance_status=ComplianceStatus.WARN,
-                        finding_detail=f"GoSmart Dictionary Service unavailable during CIOD resolution: {exc}",
-                    ),
-                ),
-            )
+        ciod = self._dictionary_client.get_ciod_specification(sop_class_uid)
 
         if ciod is None:
             return (
@@ -242,11 +218,7 @@ class IodValidatorService:
         return ciod, tuple(rows)
 
     def _safe_get_container_elements(self, container_id: str) -> tuple[ElementRequirementSpec, ...]:
-        try:
-            return self._dictionary_client.get_container_elements(container_id)
-        except DictionaryServiceError as exc:
-            logger.warning("container_elements_unavailable", container_id=container_id, error=str(exc))
-            return ()
+        return self._dictionary_client.get_container_elements(container_id)
 
     def _evaluate_module(
         self,

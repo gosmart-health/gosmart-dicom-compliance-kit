@@ -19,13 +19,15 @@ from pydicom.dataset import Dataset
 from pydicom.multival import MultiValue
 from pydicom.sequence import Sequence as DicomSequence
 
-from gosmart_dck.core.exceptions import DictionaryServiceError
+from gosmart_dck.core.config import PatientNamePolicy
 from gosmart_dck.core.logging import get_logger
 from gosmart_dck.core.phi import PhiRedactor, normalize_dicom_tag
 from gosmart_dck.model.validation import (
     ComplianceStatus,
     ConditionEval,
     ConditionType,
+    DiagnosticNotice,
+    DiagnosticSeverity,
     ElementAssessment,
     RequirementType,
 )
@@ -176,10 +178,13 @@ class ElementValidatorService:
         dictionary_client: DictionaryClient,
         condition_evaluator: ConditionEvaluatorService | None = None,
         phi_redactor: PhiRedactor | None = None,
+        *,
+        patient_name_policy: PatientNamePolicy = PatientNamePolicy.STANDARD,
     ) -> None:
         self._dictionary_client = dictionary_client
         self._condition_evaluator = condition_evaluator or ConditionEvaluatorService()
         self._phi_redactor = phi_redactor or PhiRedactor()
+        self._patient_name_policy = patient_name_policy
 
     def validate(
         self,
@@ -190,6 +195,23 @@ class ElementValidatorService:
         redact_phi: bool = True,
     ) -> tuple[ElementAssessment, ...]:
         """Validate all expected and actual Data Elements using canonical colon-delimited attribute paths."""
+        assessments, _ = self.validate_with_notices(
+            dataset,
+            run_id=run_id,
+            ciod=ciod,
+            redact_phi=redact_phi,
+        )
+        return assessments
+
+    def validate_with_notices(
+        self,
+        dataset: Dataset,
+        *,
+        run_id: str,
+        ciod: CiodSpecification | None,
+        redact_phi: bool = True,
+    ) -> tuple[tuple[ElementAssessment, ...], tuple[DiagnosticNotice, ...]]:
+        """Validate all Data Elements and return both ElementAssessments and zero-PHI DiagnosticNotices."""
         instance_uid = str(getattr(dataset, "SOPInstanceUID", "") or "").strip() or "unknown"
         active_redactor = PhiRedactor(enabled=redact_phi, extra_tags=self._phi_redactor.extra_tags)
         dict_cache: dict[str, ElementDictionaryEntry | None] = {}
@@ -202,10 +224,7 @@ class ElementValidatorService:
             sorted_tags = sorted(present_tags)
 
             def _fetch_tag(tag_hex: str) -> tuple[str, ElementDictionaryEntry | None]:
-                try:
-                    return tag_hex, self._dictionary_client.get_element_dictionary_entry(tag_hex)
-                except DictionaryServiceError:
-                    return tag_hex, None
+                return tag_hex, self._dictionary_client.get_element_dictionary_entry(tag_hex)
 
             with ThreadPoolExecutor(max_workers=min(8, len(sorted_tags))) as pool:
                 for tag_hex, entry in pool.map(_fetch_tag, sorted_tags):
@@ -247,7 +266,38 @@ class ElementValidatorService:
         )
 
         assessments.sort(key=lambda r: (r.attribute_path, r.tag, r.module_or_macro))
-        return tuple(assessments)
+        notices = self._build_info_notices(assessments)
+        return tuple(assessments), notices
+
+    def _build_info_notices(self, assessments: Sequence[ElementAssessment]) -> tuple[DiagnosticNotice, ...]:
+        if self._patient_name_policy != PatientNamePolicy.STANDARD:
+            return ()
+        has_non_empty_patient_name = any(
+            row.present
+            and row.attribute_path == "00100010"
+            and (row.actual_vm or 0) > 0
+            and (row.value_byte_length or 0) > 0
+            for row in assessments
+        )
+        if not has_non_empty_patient_name:
+            return ()
+        return (
+            DiagnosticNotice(
+                code="PN_EXTENDED_CHECK_SKIPPED",
+                severity=DiagnosticSeverity.INFO,
+                stage="Stage 3 (Element)",
+                tag="(0010,0010)",
+                keyword="PatientName",
+                detail=(
+                    "Extended PatientName full-name/ideographic/phonetic check was skipped "
+                    "(policy=standard; PS3.5 syntax only)."
+                ),
+                help_text=(
+                    "Set GOSMART_DCK_PATIENT_NAME_POLICY=strict to enforce Family^Given and "
+                    "Ideographic/Phonetic component groups."
+                ),
+            ),
+        )
 
     def _collect_active_rules(self, dataset: Dataset, ciod: CiodSpecification | None) -> list[_ActiveRule]:
         if ciod is None:
@@ -621,6 +671,7 @@ class ElementValidatorService:
             vr_for_checks = actual_vr or (allowed_vrs[0] if allowed_vrs else "")
             self._validate_lexical_and_length(
                 elem=elem,
+                tag_hex=elem_hex,
                 vr=vr_for_checks,
                 encodings=encodings,
                 flag=flag,
@@ -675,6 +726,7 @@ class ElementValidatorService:
         self,
         *,
         elem: DataElement,
+        tag_hex: str,
         vr: str,
         encodings: tuple[str, ...],
         flag: Any,
@@ -683,7 +735,7 @@ class ElementValidatorService:
             return
 
         components = self._extract_components(elem, vr)
-        max_len = _VR_MAX_COMPONENT_LENGTH.get(vr)
+        max_len = None if vr == "PN" else _VR_MAX_COMPONENT_LENGTH.get(vr)
 
         for comp in components:
             if isinstance(comp, bytes):
@@ -699,6 +751,13 @@ class ElementValidatorService:
                 comp_str = decoded
             else:
                 comp_str = str(comp)
+                if "\ufffd" in comp_str:
+                    flag(
+                        ComplianceStatus.FAIL,
+                        "CHARSET_DECODE_ERROR",
+                        f"String contains replacement characters after decoding under SpecificCharacterSet "
+                        f"'{encodings[0]}'.",
+                    )
 
             if max_len is not None and vr not in ("FL", "FD", "SL", "SS", "SV", "UL", "US", "UV", "AT"):
                 if len(comp_str) > max_len:
@@ -712,7 +771,13 @@ class ElementValidatorService:
             if not stripped:
                 continue
 
-            if vr == "DA" and not _REGEX_DA.match(stripped):
+            if vr == "PN":
+                self._validate_pn_value(
+                    comp_str,
+                    is_patient_name_tag=(tag_hex == "00100010"),
+                    flag=flag,
+                )
+            elif vr == "DA" and not _REGEX_DA.match(stripped):
                 flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DA (Date) format '{stripped}'.")
             elif vr == "TM" and not _REGEX_TM.match(stripped):
                 flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid TM (Time) format '{stripped}'.")
@@ -745,6 +810,63 @@ class ElementValidatorService:
                     flag(ComplianceStatus.FAIL, "INVALID_UID_FORMAT", f"Invalid UI (UID) format '{clean_ui}'.")
             elif vr == "UR" and (" " in stripped or "://" not in stripped and not stripped.startswith("urn:")):
                 flag(ComplianceStatus.WARN, "SUSPECT_UR_FORMAT", "UR value does not appear to be a valid URI/URL.")
+
+    def _validate_pn_value(
+        self,
+        raw_value: str,
+        *,
+        is_patient_name_tag: bool,
+        flag: Any,
+    ) -> None:
+        groups = raw_value.split("=")
+        if len(groups) > 3:
+            flag(
+                ComplianceStatus.FAIL,
+                "PN_TOO_MANY_GROUPS",
+                f"PN value has {len(groups)} component groups separated by '=' (PS3.5 maximum is 3).",
+            )
+
+        for idx, group in enumerate(groups):
+            if len(group) > 64:
+                flag(
+                    ComplianceStatus.FAIL,
+                    "MAX_LENGTH_EXCEEDED",
+                    f"PN component group #{idx + 1} length {len(group)} exceeds PS3.5 maximum 64.",
+                )
+            components = group.split("^")
+            if len(components) > 5:
+                flag(
+                    ComplianceStatus.FAIL,
+                    "PN_TOO_MANY_COMPONENTS",
+                    f"PN component group #{idx + 1} has {len(components)} '^' components (PS3.5 maximum is 5).",
+                )
+
+        if self._patient_name_policy == PatientNamePolicy.STRICT and is_patient_name_tag:
+            g0_parts = groups[0].split("^") if groups else []
+            family = g0_parts[0].strip() if len(g0_parts) >= 1 else ""
+            given = g0_parts[1].strip() if len(g0_parts) >= 2 else ""
+            if not family or not given:
+                flag(
+                    ComplianceStatus.FAIL,
+                    "PN_MISSING_FULL_NAME",
+                    "PatientName (0010,0010) under strict policy requires non-empty Family^Given in Alphabetic group.",
+                )
+
+            ideo_present = len(groups) >= 2 and any(part.strip() for part in groups[1].split("^"))
+            if not ideo_present:
+                flag(
+                    ComplianceStatus.FAIL,
+                    "PN_MISSING_IDEOGRAPHIC_GROUP",
+                    "PatientName (0010,0010) under strict policy requires a non-empty Ideographic group (group 2).",
+                )
+
+            phon_present = len(groups) >= 3 and any(part.strip() for part in groups[2].split("^"))
+            if not phon_present:
+                flag(
+                    ComplianceStatus.FAIL,
+                    "PN_MISSING_PHONETIC_GROUP",
+                    "PatientName (0010,0010) under strict policy requires a non-empty Phonetic group (group 3).",
+                )
 
     def _validate_domains_and_cid(
         self,
@@ -867,11 +989,7 @@ class ElementValidatorService:
         return c_type, c_eval
 
     def _safe_get_container_elements(self, container_id: str) -> tuple[ElementRequirementSpec, ...]:
-        try:
-            return self._dictionary_client.get_container_elements(container_id)
-        except DictionaryServiceError as exc:
-            logger.warning("element_container_lookup_unavailable", container_id=container_id, error=str(exc))
-            return ()
+        return self._dictionary_client.get_container_elements(container_id)
 
     def _lookup_dict_entry(
         self,
@@ -884,10 +1002,7 @@ class ElementValidatorService:
         if "X" in norm:
             cache[norm] = None
             return None
-        try:
-            entry = self._dictionary_client.get_element_dictionary_entry(norm)
-        except DictionaryServiceError:
-            entry = None
+        entry = self._dictionary_client.get_element_dictionary_entry(norm)
         cache[norm] = entry
         return entry
 
@@ -899,10 +1014,7 @@ class ElementValidatorService:
         key = cid.strip()
         if key in cache:
             return cache[key]
-        try:
-            spec = self._dictionary_client.get_context_group(key)
-        except DictionaryServiceError:
-            spec = None
+        spec = self._dictionary_client.get_context_group(key)
         cache[key] = spec
         return spec
 

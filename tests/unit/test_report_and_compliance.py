@@ -25,7 +25,7 @@ from gosmart_dck.core.config import Settings
 from gosmart_dck.core.exceptions import DictionaryServiceError, ReportNotFoundError
 from gosmart_dck.model.job import JobStatus
 from gosmart_dck.model.pixel import DefectCode, GateStatus
-from gosmart_dck.model.validation import ComplianceStatus, ValidationOptions
+from gosmart_dck.model.validation import ValidationOptions
 from gosmart_dck.service.batch_job_service import BatchJobService
 from gosmart_dck.service.compliance_service import ComplianceValidator
 from gosmart_dck.service.dictionary_service import MockDictionaryClient
@@ -269,18 +269,24 @@ def test_compliance_validator_batch_series_aggregation_and_batch_job_service(tmp
     assert len(job_service.list_jobs()) == 1
 
 
-def test_compliance_validator_gracefully_degrades_on_dictionary_service_outage() -> None:
+def test_compliance_validator_fails_fast_on_dictionary_service_outage(tmp_path: Path) -> None:
+    from gosmart_dck.service.ingest_service import DicomIngestService
+    from gosmart_dck.service.storage_manager import StorageManager
+
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     validator = ComplianceValidator(dictionary_client=_OutageDictionaryClient(), settings=settings)
     ct_bytes = _build_ct_slice_bytes(sop_instance_uid="1.2.3.9999")
 
-    result = validator.validate_file(ct_bytes, ValidationOptions(run_id="outage-run", write_csv_reports=False))
-    assert result.dictionary_version == "unavailable"
-    assert any("GoSmart Dictionary Service unreachable" in w for w in result.warnings)
-    assert result.part10.valid is True
-    assert len(result.iod_assessments) == 1
-    assert result.iod_assessments[0].compliance_status == ComplianceStatus.WARN
-    assert len(result.element_assessments) > 0
-    assert result.quality_gate_summary.good_count == 1
-    assert result.csv_streams is not None
-    assert "DICTIONARY_UNAVAILABLE" in (result.csv_streams.iod_csv or "")
+    with pytest.raises(DictionaryServiceError, match="connection refused"):
+        validator.validate_file(ct_bytes, ValidationOptions(run_id="outage-file-run", write_csv_reports=False))
+
+    dcm_path = tmp_path / "slice.dcm"
+    dcm_path.write_bytes(ct_bytes)
+    with pytest.raises(DictionaryServiceError, match="connection refused"):
+        validator.validate_batch(tmp_path, ValidationOptions(run_id="outage-batch-run", write_csv_reports=False))
+
+    storage = StorageManager(settings=settings)
+    ingest = DicomIngestService(storage_manager=storage, settings=settings)
+    ingested = ingest.ingest(upload_streams=[("slice.dcm", io.BytesIO(ct_bytes))], uris=())
+    with pytest.raises(DictionaryServiceError, match="connection refused"):
+        validator.analyze_run(run_id=ingested.run_id, storage_manager=storage)

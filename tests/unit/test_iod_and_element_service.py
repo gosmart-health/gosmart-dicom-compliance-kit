@@ -1,5 +1,7 @@
 """Unit tests for Stage 2 IodValidatorService and Stage 3 ElementValidatorService."""
 
+from typing import Any
+
 from models.dictionary import (
     CiodSpecification,
     ConditionExpr,
@@ -279,3 +281,102 @@ def test_element_validator_covers_types_vr_vm_cid_private_tags_and_phi_redaction
     # Unexpected standard tag outside active CIOD (SOPClassUID / SOPInstanceUID)
     assert "STANDARD_ELEMENT_NOT_IN_IOD" in by_path["00080016"].error_codes
     assert by_path["00080016"].compliance_status == ComplianceStatus.WARN
+
+
+def test_patient_name_policy_standard_and_strict() -> None:
+    from gosmart_dck.core.config import PatientNamePolicy
+    from gosmart_dck.model.validation import DiagnosticSeverity
+
+    mock_client = _build_mock_ct_dictionary()
+    iod_service = IodValidatorService(mock_client)
+
+    def _run_pn(raw_pn: str, policy: PatientNamePolicy) -> tuple[Any, tuple[Any, ...]]:
+        ds = Dataset()
+        ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+        ds.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9050"
+        ds.PatientID = "PAT-PN-1"
+        ds.Modality = "CT"
+        ds.PatientName = raw_pn
+        ciod, _ = iod_service.validate(ds, run_id="run-pn")
+        svc = ElementValidatorService(mock_client, patient_name_policy=policy)
+        rows, notices = svc.validate_with_notices(ds, run_id="run-pn", ciod=ciod, redact_phi=True)
+        pn_row = next(r for r in rows if r.attribute_path == "00100010")
+        return pn_row, notices
+
+    # 1. standard mode: valid PS3.5 PN passes and emits PN_EXTENDED_CHECK_SKIPPED info notice
+    pn_row, notices = _run_pn("Doe^John", PatientNamePolicy.STANDARD)
+    assert pn_row.compliance_status == ComplianceStatus.PASS
+    assert len(notices) == 1
+    assert notices[0].code == "PN_EXTENDED_CHECK_SKIPPED"
+    assert notices[0].severity == DiagnosticSeverity.INFO
+    assert "Doe" not in notices[0].detail
+    assert "GOSMART_DCK_PATIENT_NAME_POLICY=strict" in notices[0].help_text
+
+    # 2. standard mode: catches PS3.5 syntax violations (>3 '=' groups, >5 '^' components, >64 chars per group)
+    too_many_groups, _ = _run_pn("A=B=C=D", PatientNamePolicy.STANDARD)
+    assert too_many_groups.compliance_status == ComplianceStatus.FAIL
+    assert "PN_TOO_MANY_GROUPS" in too_many_groups.error_codes
+
+    too_many_comp, _ = _run_pn("A^B^C^D^E^F", PatientNamePolicy.STANDARD)
+    assert too_many_comp.compliance_status == ComplianceStatus.FAIL
+    assert "PN_TOO_MANY_COMPONENTS" in too_many_comp.error_codes
+
+    overlong_grp, _ = _run_pn("X" * 65, PatientNamePolicy.STANDARD)
+    assert overlong_grp.compliance_status == ComplianceStatus.FAIL
+    assert "MAX_LENGTH_EXCEEDED" in overlong_grp.error_codes
+
+    # 3. strict mode: suppresses PN_EXTENDED_CHECK_SKIPPED and enforces full name + ideographic + phonetic
+    strict_single, strict_notices = _run_pn("SINGLEONLY", PatientNamePolicy.STRICT)
+    assert strict_notices == ()
+    assert strict_single.compliance_status == ComplianceStatus.FAIL
+    assert set(strict_single.error_codes) >= {
+        "PN_MISSING_FULL_NAME",
+        "PN_MISSING_IDEOGRAPHIC_GROUP",
+        "PN_MISSING_PHONETIC_GROUP",
+    }
+    assert "SINGLEONLY" not in strict_single.finding_detail
+
+    strict_no_phonetic, _ = _run_pn("Yamada^Taro=山田^太郎", PatientNamePolicy.STRICT)
+    assert strict_no_phonetic.compliance_status == ComplianceStatus.FAIL
+    assert "PN_MISSING_PHONETIC_GROUP" in strict_no_phonetic.error_codes
+    assert "PN_MISSING_FULL_NAME" not in strict_no_phonetic.error_codes
+    assert "PN_MISSING_IDEOGRAPHIC_GROUP" not in strict_no_phonetic.error_codes
+
+    strict_valid, valid_notices = _run_pn("Yamada^Taro=山田^太郎=ヤマダ^タロウ", PatientNamePolicy.STRICT)
+    assert valid_notices == ()
+    assert strict_valid.compliance_status == ComplianceStatus.PASS
+    assert strict_valid.error_codes == ()
+
+
+def test_iod_and_element_services_fail_fast_on_dictionary_error() -> None:
+    import pytest
+
+    from gosmart_dck.core.exceptions import DictionaryServiceError
+
+    class _DownDict:
+        def get_health(self) -> Any:
+            raise DictionaryServiceError("down")
+
+        def get_ciod_specification(self, sop_class_uid: str) -> Any:
+            raise DictionaryServiceError("down")
+
+        def get_container_elements(self, container_id: str) -> Any:
+            raise DictionaryServiceError("down")
+
+        def get_element_dictionary_entry(self, tag: str) -> Any:
+            raise DictionaryServiceError("down")
+
+        def get_context_group(self, cid: str) -> Any:
+            raise DictionaryServiceError("down")
+
+    ds = Dataset()
+    ds.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    ds.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9099"
+    ds.PatientID = "PAT-1"
+
+    down = _DownDict()
+    with pytest.raises(DictionaryServiceError):
+        IodValidatorService(down).validate(ds, run_id="down-iod")
+
+    with pytest.raises(DictionaryServiceError):
+        ElementValidatorService(down).validate(ds, run_id="down-elem", ciod=None)
