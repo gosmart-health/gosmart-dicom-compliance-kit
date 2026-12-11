@@ -54,8 +54,8 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
     std_val = ComplianceValidator(dictionary_client=live_mr_dictionary, settings=std_settings)
     strict_val = ComplianceValidator(dictionary_client=live_mr_dictionary, settings=strict_settings)
 
-    # 1. Clean baseline IM_0001
-    baseline = std_val.validate_file(DEFAULT_SAMPLE_MR_DIR / "IM_0001", ValidationOptions(run_id="live-base"))
+    # 1. Clean baseline IM_0001.dcm
+    baseline = std_val.validate_file(DEFAULT_SAMPLE_MR_DIR / "IM_0001.dcm", ValidationOptions(run_id="live-base"))
     assert baseline.part10.valid is True
     assert not any(r.compliance_status == ComplianceStatus.FAIL for r in baseline.iod_assessments)
     assert not any(r.compliance_status == ComplianceStatus.FAIL for r in baseline.element_assessments)

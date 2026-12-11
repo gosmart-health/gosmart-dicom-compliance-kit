@@ -2,7 +2,7 @@
 
 **Status:** Requirements Confirmed (Pre-Implementation Plan)  
 **Target Repository:** `gosmart-dicom-compliance-kit` (`gosmart-dck`)  
-**Source Assets (Read-Only):** [`tests/assets/sample-mr/`](../../tests/assets/sample-mr/) (`IM_0001`, `IM_0002`, `IM_0003`)
+**Source Assets (Read-Only):** [`tests/assets/sample-mr/`](../../tests/assets/sample-mr/) (`IM_0001.dcm`, `IM_0002.dcm`, `IM_0003.dcm`)
 
 ---
 
@@ -92,7 +92,7 @@ error[ALL_WHITE]: Decoded pixel frame is saturated all-white (>= 99.5% at high r
 
 ## 3. Baseline Source Asset Profile (`tests/assets/sample-mr/`)
 
-Inspection of `IM_0001`–`IM_0003` establishes the baseline characteristics used to design clean, realistic mutations:
+Inspection of `IM_0001.dcm`–`IM_0003.dcm` establishes the baseline characteristics used to design clean, realistic mutations:
 
 | Property | Value in `sample-mr` |
 | :--- | :--- |
@@ -101,7 +101,7 @@ Inspection of `IM_0001`–`IM_0003` establishes the baseline characteristics use
 | **Modality** | `MR` |
 | **Pixel Geometry** | `480 × 480`, `SamplesPerPixel=1`, `BitsAllocated=16`, `BitsStored=12`, `HighBit=11`, `PixelRepresentation=0`, `MONOCHROME2` |
 | **Character Set** | `ISO_IR 100` |
-| **Slice Count** | 3 slices (`IM_0001`, `IM_0002`, `IM_0003`) |
+| **Slice Count** | 3 slices (`IM_0001.dcm`, `IM_0002.dcm`, `IM_0003.dcm`) |
 | **Populated Standard Sequences** | `(0008,1110) ReferencedStudySequence`, `(0008,1111) ReferencedPerformedProcedureStepSequence`, `(0040,0275) RequestAttributesSequence` |
 | **Empty Standard Sequences** | `(0008,1032) ProcedureCodeSequence`, `(0008,1140) ReferencedImageSequence`, `(0040,0260) PerformedProtocolCodeSequence`, `(0040,0321) FilmConsumptionSequence` |
 | **Private Elements** | 236 Philips private tags (groups `2001`, `2005`, etc.) |

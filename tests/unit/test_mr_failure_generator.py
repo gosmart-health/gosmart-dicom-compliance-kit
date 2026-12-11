@@ -482,7 +482,7 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
     )
 
     # Baseline clean check
-    baseline = std_validator.validate_file(DEFAULT_SAMPLE_MR_DIR / "IM_0001", ValidationOptions(run_id="base"))
+    baseline = std_validator.validate_file(DEFAULT_SAMPLE_MR_DIR / "IM_0001.dcm", ValidationOptions(run_id="base"))
     assert baseline.part10.valid is True
     assert not any(r.compliance_status == ComplianceStatus.FAIL for r in baseline.iod_assessments)
     assert not any(r.compliance_status == ComplianceStatus.FAIL for r in baseline.element_assessments)

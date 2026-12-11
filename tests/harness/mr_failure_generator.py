@@ -30,7 +30,7 @@ DEFAULT_SAMPLE_MR_DIR: Final[Path] = _REPO_ROOT / "tests" / "assets" / "sample-m
 DEFAULT_OUTPUT_DIR: Final[Path] = _REPO_ROOT / "tmp" / "dicom-failure-fixtures"
 _UID_PREFIX: Final[str] = "1.2.826.0.1.3680043.8.498.7700"
 _SERIES_UID_PREFIX: Final[str] = "1.2.826.0.1.3680043.8.498.7701"
-_SOURCE_FILES: Final[tuple[str, ...]] = ("IM_0001", "IM_0002", "IM_0003")
+_SOURCE_FILES: Final[tuple[str, ...]] = ("IM_0001.dcm", "IM_0002.dcm", "IM_0003.dcm")
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,9 +144,9 @@ def generate_mr_failure_corpus(
     resolved_output.mkdir(parents=True, exist_ok=True)
 
     source_hashes_before = _snapshot_source_hashes(resolved_sample)
-    im1 = resolved_sample / "IM_0001"
-    im2 = resolved_sample / "IM_0002"
-    im3 = resolved_sample / "IM_0003"
+    im1 = resolved_sample / "IM_0001.dcm"
+    im2 = resolved_sample / "IM_0002.dcm"
+    im3 = resolved_sample / "IM_0003.dcm"
 
     specs: list[FailureFixtureSpec] = []
     uid_counter = 1
@@ -955,7 +955,7 @@ def main(argv: list[str] | None = None) -> int:
         "--sample-dir",
         type=Path,
         default=DEFAULT_SAMPLE_MR_DIR,
-        help="Read-only directory containing IM_0001..IM_0003.",
+        help="Read-only directory containing IM_0001.dcm..IM_0003.dcm.",
     )
     parser.add_argument(
         "--output-dir",

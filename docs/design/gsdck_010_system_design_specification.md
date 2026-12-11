@@ -195,7 +195,7 @@ Core validation services depend strictly on the `typing.Protocol` interface `Dic
    - Translates Part-10, IOD, Element/Sequence, Pixel Gate findings, and policy skip notices (`PN_EXTENDED_CHECK_SKIPPED`) into structured, zero-PHI compiler-style diagnostic blocks (`error[CODE]`, `warning[CODE]`, `info[CODE]`) featuring file location, pipeline stage, module/path/frame context, expected vs. actual state, and an actionable `= help:` fix recommendation.
    - Emits formatted diagnostics to the CLI console and atomically persists a plain-text diagnostic log file in the CLI output directory (`-o` / `CWD`) for offline inspection.
 2. **Controlled DICOM Failure Corpus Generator & Harness (`tests/`, `REQ-FUN-018`):**
-   - Reads `tests/assets/sample-mr/` (`IM_0001`–`IM_0003`) strictly read-only and synthesizes deterministic Core and Extended failure fixtures (Part-10, Module/IOD, Type `1`/`1C`/`2`/`2C`, VR/VM/`PN`, logical Sequence, and Pixel/Series defects) with fresh deterministic `SOPInstanceUID`s.
+   - Reads `tests/assets/sample-mr/` (`IM_0001.dcm`–`IM_0003.dcm`) strictly read-only and synthesizes deterministic Core and Extended failure fixtures (Part-10, Module/IOD, Type `1`/`1C`/`2`/`2C`, VR/VM/`PN`, logical Sequence, and Pixel/Series defects) with fresh deterministic `SOPInstanceUID`s.
    - Writes self-describing `.dcm` files and `manifest.json` into a persistent, gitignored local ephemeral output directory (`./tmp/dicom-failure-fixtures/` by default) without automatic deletion so developers can inspect generated files with `dcmdump` and feed them manually into `gosmart-dck`.
 
 ---
