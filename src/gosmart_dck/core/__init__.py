@@ -1,6 +1,6 @@
 """Core configuration, structured logging, PHI redaction, disclaimers, and exceptions."""
 
-from gosmart_dck.core.config import Settings, get_settings
+from gosmart_dck.core.config import PatientNamePolicy, Settings, get_settings
 from gosmart_dck.core.disclaimers import (
     APACHE_LICENSE_NOTICE,
     NON_CLINICAL_NOTICE,
@@ -46,6 +46,7 @@ __all__ = [
     "PS315_FALLBACK_TAGS",
     "PS315_FALLBACK_VRS",
     "PathSandboxError",
+    "PatientNamePolicy",
     "PhiRedactor",
     "PixelDecodeError",
     "REDACTED_PLACEHOLDER",
