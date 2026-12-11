@@ -163,67 +163,80 @@ def test_dictionary_client_protocol_and_mock_client() -> None:
     assert bearer_client._build_auth_headers() == {"Authorization": "Bearer jwt_token_value"}
 
 
-def test_scaffolded_services_expose_expected_stub_contracts() -> None:
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+def test_implemented_services_satisfy_core_contracts(tmp_path: Path) -> None:
+    report_dir = tmp_path / "reports"
+    sample_dir = tmp_path / "samples"
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        REPORT_DIR=str(report_dir),
+        ALLOWED_INPUT_DIRS=(str(sample_dir),),
+    )
     mock_client = MockDictionaryClient()
     empty_ds = Dataset()
 
-    with pytest.raises(NotImplementedError):
-        Part10ValidatorService().validate(b"")
+    part10_res, parsed_ds = Part10ValidatorService().validate(b"")
+    assert part10_res.valid is False
+    assert parsed_ds is None
 
-    with pytest.raises(NotImplementedError):
-        ConditionEvaluatorService().evaluate(empty_ds, structured_condition=None, conditional_statement="If present")
+    cond_type, cond_eval = ConditionEvaluatorService().evaluate(
+        empty_ds,
+        structured_condition=None,
+        conditional_statement="If present",
+    )
+    assert cond_type.value == "PROSE"
+    assert cond_eval.value == "CONDITIONAL_UNVERIFIED"
 
-    with pytest.raises(NotImplementedError):
-        IodValidatorService(mock_client).validate(empty_ds, run_id="run-1")
+    ciod, iod_rows = IodValidatorService(mock_client).validate(empty_ds, run_id="run-1")
+    assert ciod is None
+    assert len(iod_rows) == 1
 
-    with pytest.raises(NotImplementedError):
-        ElementValidatorService(mock_client).validate(empty_ds, run_id="run-1", ciod=None)
+    elem_rows = ElementValidatorService(mock_client).validate(empty_ds, run_id="run-1", ciod=None)
+    assert elem_rows == ()
 
-    with pytest.raises(NotImplementedError):
-        PixelDecoderService().iter_frames(empty_ds)
+    assert tuple(PixelDecoderService().iter_frames(empty_ds)) == ()
 
     gate = ImageQualityGateService()
     frame = FrameInput(image_id="img-1", pixels=np.zeros((8, 8), dtype=np.uint8))
-    with pytest.raises(NotImplementedError):
-        gate.evaluate_frame(frame)
-    with pytest.raises(NotImplementedError):
-        gate.summarize(())
+    frame_res = gate.evaluate_frame(frame)
+    assert frame_res.rows == 8
+    summary = gate.summarize((frame_res,))
+    assert summary.total_evaluated == 1
 
-    with pytest.raises(NotImplementedError):
-        SeriesBoundaryAggregatorService().aggregate(())
+    assert SeriesBoundaryAggregatorService().aggregate(()) == ()
 
-    with pytest.raises(NotImplementedError):
-        CsvReportWriterService(settings=settings).write_run_reports(
-            run_id="run-1",
-            iod_assessments=(),
-            element_assessments=(),
-            frame_assessments=(),
-        )
+    paths = CsvReportWriterService(settings=settings).write_run_reports(
+        run_id="run-1",
+        iod_assessments=iod_rows,
+        element_assessments=elem_rows,
+        frame_assessments=(frame_res,),
+    )
+    assert paths.iod_csv_path.is_file()
 
     store = TtlReportStoreService(settings=settings)
-    with pytest.raises(NotImplementedError):
-        store.resolve_report_path("run-1", "iod")
-    with pytest.raises(NotImplementedError):
-        store.delete_run_reports("run-1")
-    with pytest.raises(NotImplementedError):
-        store.purge_expired_reports()
+    assert store.resolve_report_path("run-1", "iod") == paths.iod_csv_path
+    assert store.purge_expired_reports() == 0
+    assert store.delete_run_reports("run-1") is True
 
     sandbox = PathSandboxService(settings=settings)
-    assert sandbox.validate_directory_path(Path(".")) == Path(".").resolve()
+    assert sandbox.validate_directory_path(sample_dir) == sample_dir.resolve()
     sandbox.enforce_upload_size(1024)
 
     validator = ComplianceValidator(dictionary_client=mock_client, settings=settings)
-    with pytest.raises(NotImplementedError):
-        validator.validate_file(b"", ValidationOptions())
-    with pytest.raises(NotImplementedError):
-        validator.validate_batch(Path("."), ValidationOptions())
+    file_res = validator.validate_file(b"", ValidationOptions(write_csv_reports=False))
+    assert file_res.part10.valid is False
+    assert file_res.csv_streams is not None
+
+    batch_res = validator.validate_batch(sample_dir, ValidationOptions(write_csv_reports=False))
+    assert batch_res.instances_evaluated == 0
 
     batch_jobs = BatchJobService(validator=validator)
     assert batch_jobs.get_job_state("missing") is None
     assert batch_jobs.list_jobs() == ()
-    with pytest.raises(NotImplementedError):
-        batch_jobs.submit_batch_job(Path("."))
+    submitted = batch_jobs.submit_batch_job(sample_dir, ValidationOptions(write_csv_reports=False))
+    completed = batch_jobs.wait_for_job(submitted.job_id)
+    assert completed is not None
+    assert completed.status == JobStatus.COMPLETED
 
     now = datetime.now(UTC)
     state = BatchJobState(job_id="job-1", run_id="run-1", status=JobStatus.PENDING, created_at=now, updated_at=now)

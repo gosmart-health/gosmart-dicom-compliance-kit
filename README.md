@@ -3,7 +3,7 @@
 > # PROJECT UNDER DEVELOPMENT
 > Please look in the `dev` branch for work in progress.
 
-A Python development toolkit and service for DICOM compliance validation and image quality verification, built with **Python 3.14**, **FastAPI**, **Pykka**, **`pydicom`**, **NumPy**, and **`structlog`**, integrating with the GoSmart Dictionary Service REST APIs.
+A Python development toolkit and service for DICOM compliance validation and image quality verification, built with **Python 3.14**, **FastAPI**, **Pykka**, **`pydicom`** (with native permissive plugins for **RLE**, **JPEG**, **JPEG-LS**, **JPEG 2000**, and **HTJ2K** decompression), **NumPy**, and **`structlog`**, integrating with the GoSmart Dictionary Service REST APIs.
 
 > [!WARNING]
 > **Development Tool Only — Not Intended for Clinical Production or Public Network Exposure**
@@ -91,6 +91,7 @@ Key `GOSMART_DCK_*` ingest & ephemeral storage environment variables:
 | `GOSMART_DCK_STORAGE_TTL_SEC` | `3600` | Ephemeral `StorageManager` TTL (seconds) before automatic purge |
 | `GOSMART_DCK_STORAGE_MAX_ITEMS` | `512` | Maximum tracked items retained in `StorageManager` |
 | `GOSMART_DCK_STORAGE_MAX_MEMORY_MB` | `1024` | Maximum aggregate in-memory dataset + CSV footprint (MiB) |
+| `GOSMART_DCK_RELEASE_DATASET_AFTER_ANALYSIS` | `false` | Release in-memory `pydicom.Dataset` immediately after inline CSV generation |
 
 ---
 
@@ -99,8 +100,11 @@ Key `GOSMART_DCK_*` ingest & ephemeral storage environment variables:
 ### Tests, Type Checking & Linting Gates
 
 ```bash
-# Self-contained unit tests
+# Self-contained offline unit tests
 uv run pytest tests/unit --verbose
+
+# Live integration tests against permanent GoSmart sample CR/MR/US/CT fixtures
+uv run pytest tests/integration --verbose
 
 # Code quality and static type checks
 uv run ruff check .

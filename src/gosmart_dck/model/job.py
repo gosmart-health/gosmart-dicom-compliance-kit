@@ -6,7 +6,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from gosmart_dck.model.pixel import QualityGateSummary
-from gosmart_dck.model.validation import ReportUrls
+from gosmart_dck.model.validation import BatchValidationResult, ReportUrls
 
 
 class JobStatus(StrEnum):
@@ -34,3 +34,4 @@ class BatchJobState(BaseModel):
     error_message: str | None = None
     quality_gate_summary: QualityGateSummary | None = None
     report_urls: ReportUrls | None = None
+    result: BatchValidationResult | None = None

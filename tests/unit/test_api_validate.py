@@ -1,4 +1,4 @@
-"""FastAPI endpoint tests for unified /api/v1/validate (POST, GET, DELETE)."""
+"""FastAPI endpoint tests for unified /api/v1/validate (POST, GET, DELETE) with offline MockDictionaryClient."""
 
 import json
 from pathlib import Path
@@ -6,10 +6,17 @@ from typing import Any
 
 import httpx
 from fastapi.testclient import TestClient
+from models.dictionary import (
+    CiodSpecification,
+    ElementDictionaryEntry,
+    ElementRequirementSpec,
+    ModuleUsageSpec,
+    resolve_module_usage,
+)
 
 from gosmart_dck.core.config import Settings
 from gosmart_dck.main import create_app
-from gosmart_dck.model.storage import CsvReportStreams, ResourceAnalysisStatus
+from gosmart_dck.service.dictionary_service import MockDictionaryClient
 from gosmart_dck.service.storage_manager import StorageManager
 from tests.unit.test_ingest_service import build_headerless_dicom_bytes, build_synthetic_part10_bytes
 
@@ -18,10 +25,78 @@ def _make_settings(**kwargs: Any) -> Settings:
     return Settings(_env_file=None, **kwargs)
 
 
-def test_post_validate_multipart_files_and_get_delete_lifecycle() -> None:
+def _make_ct_mock_dictionary() -> MockDictionaryClient:
+    ct_ciod = CiodSpecification(
+        sop_class_uid="1.2.840.10008.5.1.4.1.1.2",
+        ciod_id="ct-image",
+        ciod_name="CT Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="patient",
+                module_name="Patient",
+                information_entity="Patient",
+                usage=resolve_module_usage("M"),
+            ),
+            ModuleUsageSpec(
+                module_id="general-series",
+                module_name="General Series",
+                information_entity="Series",
+                usage=resolve_module_usage("M"),
+            ),
+            ModuleUsageSpec(
+                module_id="sop-common",
+                module_name="SOP Common",
+                information_entity="Image",
+                usage=resolve_module_usage("M"),
+            ),
+        ),
+    )
+    container_elements = {
+        "patient": (
+            ElementRequirementSpec(
+                path="patient:00100010", tag="00100010", keyword="PatientName", requirement_type="2"
+            ),
+            ElementRequirementSpec(path="patient:00100020", tag="00100020", keyword="PatientID", requirement_type="2"),
+        ),
+        "general-series": (
+            ElementRequirementSpec(
+                path="general-series:00080060", tag="00080060", keyword="Modality", requirement_type="1"
+            ),
+            ElementRequirementSpec(
+                path="general-series:0020000E", tag="0020000E", keyword="SeriesInstanceUID", requirement_type="1"
+            ),
+        ),
+        "sop-common": (
+            ElementRequirementSpec(
+                path="sop-common:00080016", tag="00080016", keyword="SOPClassUID", requirement_type="1"
+            ),
+            ElementRequirementSpec(
+                path="sop-common:00080018", tag="00080018", keyword="SOPInstanceUID", requirement_type="1"
+            ),
+        ),
+    }
+    elements = {
+        "00100010": ElementDictionaryEntry(
+            tag="00100010",
+            keyword="PatientName",
+            allowed_vrs=("PN",),
+            vm_spec="1",
+            ps315_confidentiality_basic=True,
+        ),
+    }
+    return MockDictionaryClient(
+        dictionary_version="2026a-mock",
+        ciods={ct_ciod.sop_class_uid: ct_ciod},
+        container_elements=container_elements,
+        elements=elements,
+    )
+
+
+def test_post_validate_multipart_files_runs_4_stage_analysis_and_get_delete_lifecycle() -> None:
     settings = _make_settings()
     storage = StorageManager(settings=settings)
-    app = create_app(settings=settings, storage_manager=storage)
+    mock_dict = _make_ct_mock_dictionary()
+    app = create_app(settings=settings, storage_manager=storage, dictionary_client=mock_dict)
 
     part10_bytes = build_synthetic_part10_bytes(sop_instance_uid="1.2.3.501")
     headerless_bytes = build_headerless_dicom_bytes(sop_instance_uid="1.2.3.502")
@@ -44,44 +119,36 @@ def test_post_validate_multipart_files_and_get_delete_lifecycle() -> None:
         assert post_resp.status_code == 200
         body = post_resp.json()
         run_id = body["run_id"]
-        assert body["status"] == "INGESTED"
+        assert body["status"] == "COMPLETED"
         assert body["total_submitted"] == 2
         assert body["succeeded_count"] == 2
         assert body["failed_count"] == 0
         assert len(body["results"]) == 2
+        assert body["results"][0]["status"] == "COMPLETED"
         assert body["results"][0]["warnings"] == []
-        assert len(body["results"][1]["warnings"]) == 1
-        assert body["results"][0]["csv_streams"] == {
-            "iod_csv": None,
-            "element_csv": None,
-            "pixel_csv": None,
-        }
+        assert len(body["results"][1]["warnings"]) >= 1
 
-        # Verify parsed pydicom.Dataset objects reside in StorageManager ready for analysis
+        for idx in (0, 1):
+            streams = body["results"][idx]["csv_streams"]
+            assert streams["iod_csv"].startswith("run_id,instance_uid,series_uid,file_name,sop_class_uid,ciod_name,")
+            assert streams["element_csv"].startswith("run_id,instance_uid,module_or_macro,attribute_path,tag,keyword,")
+            assert streams["pixel_csv"].startswith("run_id,instance_uid,series_uid,modality,transfer_syntax_uid,")
+        assert "[REDACTED]" in body["results"][0]["csv_streams"]["element_csv"]
+        assert "SYNTHETIC-TEST-001" not in body["results"][0]["csv_streams"]["element_csv"]
+
+        # Verify parsed pydicom.Dataset objects remain retained in StorageManager by default
         tracked = storage.get_run(run_id)
         assert len(tracked) == 2
         assert tracked[0].dataset is not None
         assert tracked[1].dataset is not None
 
-        # Simulate analysis engine populating inline CSV strings
-        storage.update_analysis(
-            tracked[0].resource_id,
-            status=ResourceAnalysisStatus.COMPLETED,
-            message="4-stage validation passed.",
-            csv_streams=CsvReportStreams(
-                iod_csv="run_id,container_name,compliance_status\n",
-                element_csv="run_id,tag,compliance_status\n",
-                pixel_csv="run_id,frame_index,gate_status\n",
-            ),
-            release_dataset=True,
-        )
-
-        # GET /api/v1/validate/{run_id} returns updated status and inline CSV strings
+        # GET /api/v1/validate/{run_id} returns COMPLETED status and inline CSV strings
         get_resp = client.get(f"/api/v1/validate/{run_id}")
         assert get_resp.status_code == 200
         fetched_body = get_resp.json()
+        assert fetched_body["status"] == "COMPLETED"
         assert fetched_body["results"][0]["status"] == "COMPLETED"
-        assert fetched_body["results"][0]["csv_streams"]["iod_csv"].startswith("run_id,container_name")
+        assert "CT Image" in fetched_body["results"][0]["csv_streams"]["iod_csv"]
 
         # DELETE /api/v1/validate/{run_id} purges tracked resources immediately
         del_resp = client.delete(f"/api/v1/validate/{run_id}")
@@ -90,6 +157,24 @@ def test_post_validate_multipart_files_and_get_delete_lifecycle() -> None:
 
         assert client.get(f"/api/v1/validate/{run_id}").status_code == 404
         assert client.delete(f"/api/v1/validate/{run_id}").status_code == 404
+
+
+def test_post_validate_releases_dataset_when_configured() -> None:
+    settings = _make_settings(RELEASE_DATASET_AFTER_ANALYSIS=True)
+    storage = StorageManager(settings=settings)
+    app = create_app(settings=settings, storage_manager=storage, dictionary_client=_make_ct_mock_dictionary())
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/validate",
+            files=[("files", ("ct_part10.dcm", build_synthetic_part10_bytes(), "application/dicom"))],
+        )
+        assert resp.status_code == 200
+        run_id = resp.json()["run_id"]
+        tracked = storage.get_run(run_id)
+        assert len(tracked) == 1
+        assert tracked[0].dataset is None
+        assert tracked[0].csv_streams.iod_csv is not None
 
 
 def test_post_validate_json_uris_local_and_remote(tmp_path: Path) -> None:
@@ -103,7 +188,11 @@ def test_post_validate_json_uris_local_and_remote(tmp_path: Path) -> None:
         return httpx.Response(404)
 
     settings = _make_settings(ALLOWED_INPUT_DIRS=(str(tmp_path),))
-    app = create_app(settings=settings, http_transport=httpx.MockTransport(_mock_remote))
+    app = create_app(
+        settings=settings,
+        dictionary_client=_make_ct_mock_dictionary(),
+        http_transport=httpx.MockTransport(_mock_remote),
+    )
 
     with TestClient(app) as client:
         resp = client.post(
@@ -124,8 +213,10 @@ def test_post_validate_json_uris_local_and_remote(tmp_path: Path) -> None:
         assert payload["total_submitted"] == 3
         assert payload["succeeded_count"] == 2
         assert payload["failed_count"] == 1
-        assert [r["status"] for r in payload["results"]] == ["INGESTED", "INGESTED", "FAILED"]
+        assert [r["status"] for r in payload["results"]] == ["COMPLETED", "COMPLETED", "FAILED"]
         assert payload["results"][0]["source_label"] == "local_slice.dcm"
+        assert payload["results"][0]["csv_streams"]["iod_csv"] is not None
+        assert payload["results"][2]["csv_streams"]["iod_csv"] is None
 
 
 def test_post_validate_combined_multipart_files_and_uris_together(tmp_path: Path) -> None:
@@ -136,7 +227,11 @@ def test_post_validate_combined_multipart_files_and_uris_together(tmp_path: Path
 
     transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=remote_bytes))
     settings = _make_settings(ALLOWED_INPUT_DIRS=(str(tmp_path),))
-    app = create_app(settings=settings, http_transport=transport)
+    app = create_app(
+        settings=settings,
+        dictionary_client=_make_ct_mock_dictionary(),
+        http_transport=transport,
+    )
 
     with TestClient(app) as client:
         resp = client.post(
@@ -151,14 +246,15 @@ def test_post_validate_combined_multipart_files_and_uris_together(tmp_path: Path
         assert resp.status_code == 200
         body = resp.json()
         assert body["run_id"] == "combo-run-1"
-        assert body["status"] == "INGESTED"
+        assert body["status"] == "COMPLETED"
         assert body["total_submitted"] == 3
         assert [r["source_kind"] for r in body["results"]] == ["MULTIPART", "LOCAL_FILE", "REMOTE_URI"]
+        assert all(r["status"] == "COMPLETED" for r in body["results"])
 
 
 def test_post_validate_request_level_validation_errors() -> None:
     settings = _make_settings(MAX_FILES_PER_REQUEST=2)
-    app = create_app(settings=settings)
+    app = create_app(settings=settings, dictionary_client=_make_ct_mock_dictionary())
 
     with TestClient(app) as client:
         # Unsupported media type

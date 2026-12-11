@@ -11,10 +11,15 @@ dependencies = [
     "gosmart-models",
     "httpx>=0.28.1",
     "numpy>=2.5.5",
+    "pillow>=13.0.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
     "pydicom>=3.0.2",
     "pykka>=4.5.0",
+    "pylibjpeg>=2.1.0",
+    "pylibjpeg-openjpeg>=2.6.0",
+    "pylibjpeg-rle>=2.2.0",
+    "python-gdcm>=3.2.6",
     "python-multipart>=0.0.33",
     "rich>=15.0.0",
     "structlog>=26.1.0",
@@ -25,6 +30,9 @@ dependencies = [
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+markers = [
+    "integration: live integration tests against https://gosmart.health and https://ds.gosmart.health",
+]
 
 [build-system]
 requires = ["hatchling"]

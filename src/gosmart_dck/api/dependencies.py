@@ -1,10 +1,11 @@
-"""FastAPI dependency providers for settings, StorageManager, and DicomIngestService."""
+"""FastAPI dependency providers for settings, StorageManager, DicomIngestService, and ComplianceValidator."""
 
 from typing import cast
 
 from fastapi import Request
 
 from gosmart_dck.core.config import Settings, get_settings
+from gosmart_dck.service.compliance_service import ComplianceValidator
 from gosmart_dck.service.ingest_service import DicomIngestService
 from gosmart_dck.service.path_sandbox_service import PathSandboxService
 from gosmart_dck.service.storage_manager import StorageManager
@@ -43,4 +44,15 @@ def get_ingest_service(request: Request) -> DicomIngestService:
         sandbox_service=sandbox_service,
     )
     request.app.state.ingest_service = created
+    return created
+
+
+def get_compliance_validator(request: Request) -> ComplianceValidator:
+    """Return the configured 4-stage ComplianceValidator instance from FastAPI app.state."""
+    validator = getattr(request.app.state, "compliance_validator", None)
+    if isinstance(validator, ComplianceValidator):
+        return validator
+    settings = get_app_settings(request)
+    created = ComplianceValidator(settings=settings)
+    request.app.state.compliance_validator = created
     return created

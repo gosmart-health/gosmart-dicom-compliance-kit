@@ -9,11 +9,17 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.datastructures import FormData, UploadFile
 
-from gosmart_dck.api.dependencies import get_app_settings, get_ingest_service, get_storage_manager
+from gosmart_dck.api.dependencies import (
+    get_app_settings,
+    get_compliance_validator,
+    get_ingest_service,
+    get_storage_manager,
+)
 from gosmart_dck.core.config import Settings
 from gosmart_dck.core.logging import bind_log_context, get_logger, unbind_log_context
 from gosmart_dck.model.storage import RunOverallStatus, UriValidateRequest, ValidateRunResponse
 from gosmart_dck.model.validation import ValidationOptions
+from gosmart_dck.service.compliance_service import ComplianceValidator
 from gosmart_dck.service.ingest_service import DicomIngestService
 from gosmart_dck.service.storage_manager import StorageManager
 
@@ -43,7 +49,7 @@ _VALIDATE_OPENAPI_EXTRA: dict[str, Any] = {
                         "files": {
                             "type": "array",
                             "items": {"type": "string", "format": "binary"},
-                            "description": "One or more DICOM file streams to ingest into memory.",
+                            "description": "One or more DICOM file streams to ingest and validate.",
                         },
                         "uris": {
                             "type": "array",
@@ -175,19 +181,40 @@ def _enforce_item_count(total_items: int, settings: Settings) -> None:
         )
 
 
+def _ingest_and_analyze_sync(
+    *,
+    ingest_service: DicomIngestService,
+    compliance_validator: ComplianceValidator,
+    upload_streams: list[tuple[str, BinaryIO]],
+    uris: list[str] | tuple[str, ...],
+    options: ValidationOptions,
+) -> ValidateRunResponse:
+    ingested = ingest_service.ingest(
+        upload_streams=upload_streams,
+        uris=uris,
+        options=options,
+    )
+    return compliance_validator.analyze_run(
+        run_id=ingested.run_id,
+        storage_manager=ingest_service.storage_manager,
+        options=options,
+    )
+
+
 @router.post(
     "/validate",
     response_model=ValidateRunResponse,
     status_code=status.HTTP_200_OK,
     openapi_extra=_VALIDATE_OPENAPI_EXTRA,
-    summary="Upload DICOM file streams and/or submit local or remote URIs for validation",
+    summary="Upload DICOM file streams and/or submit local or remote URIs for 4-stage compliance validation",
 )
 async def validate_dicom(
     request: Request,
     settings: Annotated[Settings, Depends(get_app_settings)],
     ingest_service: Annotated[DicomIngestService, Depends(get_ingest_service)],
+    compliance_validator: Annotated[ComplianceValidator, Depends(get_compliance_validator)],
 ) -> ValidateRunResponse:
-    """Ingest multipart DICOM file streams and/or URI references into in-memory Datasets."""
+    """Ingest multipart DICOM file streams and/or URI references and execute Stages 1-4 compliance validation."""
     request_id = uuid4().hex
     bind_log_context(request_id=request_id)
     content_type = (request.headers.get("content-type") or "").lower()
@@ -212,7 +239,10 @@ async def validate_dicom(
 
             _enforce_item_count(len(payload.uris), settings)
             return await run_in_threadpool(
-                ingest_service.ingest,
+                _ingest_and_analyze_sync,
+                ingest_service=ingest_service,
+                compliance_validator=compliance_validator,
+                upload_streams=[],
                 uris=payload.uris,
                 options=payload.options,
             )
@@ -234,7 +264,9 @@ async def validate_dicom(
                     (upload.filename or "upload.dcm", upload.file) for upload in uploads
                 ]
                 return await run_in_threadpool(
-                    ingest_service.ingest,
+                    _ingest_and_analyze_sync,
+                    ingest_service=ingest_service,
+                    compliance_validator=compliance_validator,
                     upload_streams=upload_streams,
                     uris=uris,
                     options=options,

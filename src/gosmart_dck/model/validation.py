@@ -163,6 +163,16 @@ class ReportUrls(BaseModel):
     pixel_csv: str
 
 
+class InlineCsvStreams(BaseModel):
+    """Inline UTF-8 RFC 4180 CSV compliance report strings for SDK and REST responses."""
+
+    model_config = ConfigDict(frozen=True)
+
+    iod_csv: str | None = None
+    element_csv: str | None = None
+    pixel_csv: str | None = None
+
+
 class FileValidationResult(BaseModel):
     """End-to-end 4-stage compliance validation result for a single DICOM instance."""
 
@@ -177,11 +187,13 @@ class FileValidationResult(BaseModel):
     series_instance_uid: str = ""
     dictionary_version: str = "unknown"
     phi_redacted: bool = True
+    warnings: tuple[str, ...] = ()
     part10: Part10Assessment
     iod_assessments: tuple[IodAssessment, ...] = ()
     element_assessments: tuple[ElementAssessment, ...] = ()
     frame_assessments: tuple[FrameAssessment, ...] = ()
     quality_gate_summary: QualityGateSummary = Field(default_factory=QualityGateSummary)
+    csv_streams: InlineCsvStreams = Field(default_factory=InlineCsvStreams)
     report_paths: ReportArtifactPaths | None = None
     report_urls: ReportUrls | None = None
 
@@ -196,6 +208,7 @@ class BatchValidationResult(BaseModel):
     expires_at: datetime | None = None
     dictionary_version: str = "unknown"
     phi_redacted: bool = True
+    warnings: tuple[str, ...] = ()
     instances_evaluated: int = Field(default=0, ge=0)
     part10_valid_count: int = Field(default=0, ge=0)
     iod_pass_count: int = Field(default=0, ge=0)
@@ -205,5 +218,6 @@ class BatchValidationResult(BaseModel):
     element_warn_count: int = Field(default=0, ge=0)
     file_results: tuple[FileValidationResult, ...] = ()
     quality_gate_summary: QualityGateSummary = Field(default_factory=QualityGateSummary)
+    csv_streams: InlineCsvStreams = Field(default_factory=InlineCsvStreams)
     report_paths: ReportArtifactPaths | None = None
     report_urls: ReportUrls | None = None

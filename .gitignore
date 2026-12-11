@@ -50,6 +50,8 @@ cover/
 logs/
 data/
 storage/
+reports/
+tests/rest-integrated/*.dcm
 
 # Jupyter Notebook
 .ipynb_checkpoints

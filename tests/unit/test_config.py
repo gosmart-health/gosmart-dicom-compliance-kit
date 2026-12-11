@@ -41,10 +41,11 @@ def test_default_settings_security_and_logging() -> None:
         assert settings.STORAGE_TTL_SEC == 3600
         assert settings.STORAGE_MAX_ITEMS == 512
         assert settings.STORAGE_MAX_MEMORY_MB == 1024
+        assert settings.RELEASE_DATASET_AFTER_ANALYSIS is False
         assert settings.REPORT_DIR == "./reports"
         assert settings.REPORT_TTL_SEC == 86400
         assert settings.REDACT_PHI is True
-        assert settings.DICTIONARY_BASE_URL == "http://127.0.0.1:8081"
+        assert settings.DICTIONARY_BASE_URL == "https://ds.gosmart.health"
         assert settings.DICTIONARY_API_KEY is None
         assert settings.DICTIONARY_TIMEOUT_SEC == 10.0
         assert settings.DICTIONARY_MAX_RETRIES == 2
@@ -74,6 +75,7 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         "GOSMART_DCK_STORAGE_TTL_SEC": "1800",
         "GOSMART_DCK_STORAGE_MAX_ITEMS": "128",
         "GOSMART_DCK_STORAGE_MAX_MEMORY_MB": "512",
+        "GOSMART_DCK_RELEASE_DATASET_AFTER_ANALYSIS": "true",
         "GOSMART_DCK_REDACT_PHI": "false",
         "GOSMART_DCK_DICTIONARY_BASE_URL": "https://dict.internal.local:8443",
         "GOSMART_DCK_DICTIONARY_API_KEY": "gs_dict_super_secret_token",
@@ -99,6 +101,7 @@ def test_settings_env_overrides_and_secret_masking(tmp_path: Path) -> None:
         assert settings.STORAGE_TTL_SEC == 1800
         assert settings.STORAGE_MAX_ITEMS == 128
         assert settings.STORAGE_MAX_MEMORY_MB == 512
+        assert settings.RELEASE_DATASET_AFTER_ANALYSIS is True
         assert settings.REDACT_PHI is False
         assert settings.DICTIONARY_BASE_URL == "https://dict.internal.local:8443"
         assert settings.DICTIONARY_API_KEY is not None

@@ -117,6 +117,12 @@ class Settings(BaseSettings):
         gt=0,
         description="Maximum aggregate in-memory dataset and CSV stream footprint in MiB retained in StorageManager",
     )
+    RELEASE_DATASET_AFTER_ANALYSIS: bool = Field(
+        default=False,
+        description=(
+            "Release the in-memory pydicom.Dataset pointer from StorageManager immediately after inline CSV generation"
+        ),
+    )
     REPORT_DIR: str = Field(
         default="./reports",
         description="Local directory for optional SDK CSV compliance report export",
@@ -133,7 +139,7 @@ class Settings(BaseSettings):
 
     # GoSmart Dictionary Service REST Client & Cache Settings
     DICTIONARY_BASE_URL: str = Field(
-        default="http://127.0.0.1:8081",
+        default="https://ds.gosmart.health",
         description="Base URL of the GoSmart Dictionary Service REST API",
     )
     DICTIONARY_API_KEY: SecretStr | None = Field(
