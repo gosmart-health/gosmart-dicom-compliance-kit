@@ -51,7 +51,11 @@
 | **`structlog`** | `>=26.1.0` | MIT / Apache-2.0 | Locked (`pyproject.toml`) | Structured JSONL & console logging with `contextvars` | Enforce zero-PHI processor/call-site discipline and 7-day `TimedRotatingFileHandler` (`REQ-FUN-015`, `REQ-FUN-016`, `REQ-SEC-004`). |
 | **`typer`** | `>=0.29.1` | MIT | Locked (`pyproject.toml`) | Command-line interface framework (`gosmart_dck.cli`) | Strict CLI argument validation and read-only source file handling. |
 | **`rich`** | `>=15.0.0` | MIT | Locked (`pyproject.toml`) | Formatted terminal rendering for CLI and dev console logs | Ensure console output respects `REDACT_PHI` and zero-PHI logging rules (`REQ-SEC-003`, `REQ-SEC-004`). |
-| **`pylibjpeg` / `pillow` plugins** | Latest compatible | MIT / HPND | Planned v1 Runtime (Stage 4) | Local decompression of RLE, JPEG, JPEG-LS, JPEG 2000, HTJ2K bitstreams | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
+| **`pillow`** | `>=13.0.0` | MIT-CMU | Locked (`pyproject.toml`) | Image codec plugin for JPEG Baseline/Extended and JPEG 2000 fallback decompression | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
+| **`pylibjpeg`** | `>=2.1.0` | MIT | Locked (`pyproject.toml`) | `pydicom` compressed pixel data plugin dispatcher | Pure-Python dispatcher routing compressed frames to native permissive plugins (`REQ-FUN-008`). |
+| **`pylibjpeg-openjpeg`** | `>=2.6.0` | MIT (OpenJPEG/OpenJPH BSD-2-Clause) | Locked (`pyproject.toml`) | Native JPEG 2000 (`.90`/`.91`) and High-Throughput JPEG 2000 / HTJ2K (`.201`/`.202`/`.203`) decompression | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
+| **`pylibjpeg-rle`** | `>=2.2.0` | MIT | Locked (`pyproject.toml`) | Native RLE Lossless (`1.2.840.10008.1.2.5`) decompression | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
+| **`python-gdcm`** | `>=3.2.6` | Apache-2.0 (GDCM BSD-3-Clause) | Locked (`pyproject.toml`) | Native permissive decompression of JPEG Baseline/Extended/Lossless/SV1 (`.50`/`.51`/`.57`/`.70`), JPEG-LS (`.80`/`.81`), and JPEG 2000 (`.90`/`.91`) without GPLv3 codecs | Isolate decompression inside try/except fault boundaries (`REQ-FUN-008`, `REQ-PERF-004`). |
 
 *(Development-only tools `pytest>=9.2.0`, `ruff>=0.17.5`, `pyrefly>=0.60.0`, `cyclonedx-bom>=8.0.1`, `pip-audit>=2.7.0`, and `zensical>=0.1.3` are isolated in `dev`/`docs` dependency groups and excluded from runtime wheel artifacts and runtime CycloneDX SBOMs.)*
 
