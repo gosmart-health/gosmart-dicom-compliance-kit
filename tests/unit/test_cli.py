@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -572,22 +573,27 @@ def test_cli_empty_folder_exits_zero_without_writing_csvs(tmp_path: Path) -> Non
     assert not out_dir.exists()
 
 
+def _strip_ansi(text: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
+
+
 def test_cli_argument_validation_and_help_flags(tmp_path: Path) -> None:
     runner = CliRunner()
 
     # --help shows --input-folder and --output-folder (no camelCase options)
     help_res = runner.invoke(app, ["--help"])
     assert help_res.exit_code == 0
-    assert "--input-folder" in help_res.output
-    assert "--output-folder" in help_res.output
-    assert "--diagnostic-log" in help_res.output
-    assert "--inputFolder" not in help_res.output
-    assert "--outputFolder" not in help_res.output
+    plain_help = _strip_ansi(help_res.output)
+    assert "--input-folder" in plain_help
+    assert "--output-folder" in plain_help
+    assert "--diagnostic-log" in plain_help
+    assert "--inputFolder" not in plain_help
+    assert "--outputFolder" not in plain_help
 
     # --version prints package version
     ver_res = runner.invoke(app, ["--version"])
     assert ver_res.exit_code == 0
-    assert f"gosmart-dck {__version__}" in ver_res.output
+    assert f"gosmart-dck {__version__}" in _strip_ansi(ver_res.output)
 
     # No arguments -> exit code 2
     no_args = runner.invoke(app, [])
@@ -620,8 +626,9 @@ def test_python_module_entrypoint_help() -> None:
         check=False,
     )
     assert proc.returncode == 0
-    assert "--input-folder" in proc.stdout
-    assert "--output-folder" in proc.stdout
+    plain_stdout = _strip_ansi(proc.stdout)
+    assert "--input-folder" in plain_stdout
+    assert "--output-folder" in plain_stdout
 
 
 def test_typer_cli_runner_end_to_end_single_and_folder(
