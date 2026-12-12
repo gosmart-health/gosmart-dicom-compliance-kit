@@ -47,14 +47,13 @@ flowchart LR
 
 - **Python 3.14+**
 - **[`uv`](https://docs.astral.sh/uv/)** for environment and dependency management
-- **Peer repository `gosmart-models`:** During active development, shared GoSmart Dictionary Service contract models (`models.dictionary`) live in the sibling repository [`gosmart-models`](https://github.com/gosmart-health/gosmart-models) referenced at `../gosmart-models/python` in `pyproject.toml`.
+- **Shared models package (`gosmart-models`):** Shared GoSmart Dictionary Service contract models (`models.dictionary`) live in [`gosmart-models`](https://github.com/gosmart-health/gosmart-models) and are resolved directly from the `main` branch (`subdirectory = "python"` in `pyproject.toml`).
 
 ### 1. Clone and Install Dependencies
 
-Clone both repositories into the same parent workspace directory and synchronize the virtual environment with `uv`:
+Clone the repository and synchronize the virtual environment with `uv`:
 
 ```bash
-git clone https://github.com/gosmart-health/gosmart-models.git
 git clone https://github.com/gosmart-health/gosmart-dicom-compliance-kit.git
 
 cd gosmart-dicom-compliance-kit

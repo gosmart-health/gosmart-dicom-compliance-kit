@@ -39,7 +39,7 @@
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | **`python`** | `>=3.14` | PSF-2.0 | Locked | Core runtime interpreter | Use patched Python 3.14+ builds; CI tests enforce compatibility. |
 | **`fastapi`** | `>=0.165.2` | MIT | Locked (`pyproject.toml`) | REST API framework & OpenAPI 3.x schema generation | Enforce Pydantic v2 request validation and upload size ceilings (`REQ-SEC-002`). |
-| **`gosmart-models`** | Local peer editable (`../gosmart-models/python`) | Apache-2.0 (first-party) | Locked (`pyproject.toml`) | Shared GoSmart Dictionary Service REST contract models (`models.dictionary`) | First-party sibling repository referenced locally during active development; immutable `GoSmartModel` schemas (`REQ-INT-003`). |
+| **`gosmart-models`** | Git (`https://github.com/gosmart-health/gosmart-models`, `main`, `subdirectory="python"`) | Apache-2.0 (first-party) | Locked (`pyproject.toml` / `uv.lock`) | Shared GoSmart Dictionary Service REST contract models (`models.dictionary`) | First-party repository installed directly from GitHub `main` (`subdirectory="python"`); immutable `GoSmartModel` schemas (`REQ-INT-003`). |
 | **`pydantic`** | `>=2.14.4` | MIT | Locked (`pyproject.toml`) | Domain DTO validation & `SecretStr` credential masking | Strict schema validation across SDK and REST boundaries (`REQ-FUN-017`). |
 | **`pydantic-settings`** | `>=2.16.3` | MIT | Locked (`pyproject.toml`) | `GOSMART_DCK_*` environment & `.env` configuration loader | Validated startup settings (`REQ-FUN-017`). |
 | **`uvicorn[standard]`** | `>=0.55.0` | BSD-3-Clause | Locked (`pyproject.toml`) | ASGI HTTP server with standard performance extras | Bind to `127.0.0.1` by default; front with **LiteSpeed** or **Nginx** when proxied internally (`REQ-SEC-001`, `REQ-SEC-005`). |

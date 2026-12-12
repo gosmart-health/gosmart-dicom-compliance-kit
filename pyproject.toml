@@ -74,4 +74,4 @@ select = [
 known-first-party = ["gosmart_dck", "tests"]
 
 [tool.uv.sources]
-gosmart-models = { path = "../gosmart-models/python", editable = true }
+gosmart-models = { git = "https://github.com/gosmart-health/gosmart-models", branch = "main", subdirectory = "python" }

@@ -91,5 +91,5 @@ jobs:
 
       - name: Audit runtime dependencies with pip-audit
         run: |
-          uv export --frozen --no-dev --no-emit-project --no-emit-local -o requirements.runtime.txt
+          uv export --frozen --no-dev --no-emit-project --no-emit-local --no-emit-package gosmart-models -o requirements.runtime.txt
           uv run pip-audit -r requirements.runtime.txt --disable-pip --no-deps
