@@ -71,6 +71,45 @@ class RequirementType(StrEnum):
     UNEXPECTED = "UNEXPECTED"
 
 
+class UnmappedElementCause(StrEnum):
+    """Structured root cause for a standard DICOM element outside the active CIOD rules."""
+
+    INACTIVE_CONDITIONAL_MODULE = "INACTIVE_CONDITIONAL_MODULE"
+    RETIRED_ATTRIBUTE = "RETIRED_ATTRIBUTE"
+    RETIRED_MODULE = "RETIRED_MODULE"
+    OUT_OF_IOD_MODULE = "OUT_OF_IOD_MODULE"
+    OUT_OF_IOD_UNKNOWN_MODULE = "OUT_OF_IOD_UNKNOWN_MODULE"
+    UNKNOWN_STANDARD_TAG = "UNKNOWN_STANDARD_TAG"
+
+
+class ReferencedModuleInfo(BaseModel):
+    """Immutable reference to a DICOM module defining an out-of-IOD attribute."""
+
+    model_config = ConfigDict(frozen=True)
+
+    module_name: str
+    module_id: str = ""
+    is_retired: bool | None = None
+
+
+class UnmappedElementContext(BaseModel):
+    """Zero-PHI structured context explaining why a standard element triggered STANDARD_ELEMENT_NOT_IN_IOD."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cause: UnmappedElementCause
+    ciod_name: str = ""
+    sop_class_uid: str = ""
+    ciod_retired: bool = False
+    attribute_retired: bool | None = None
+    referenced_modules: tuple[ReferencedModuleInfo, ...] = ()
+    referenced_module_retired: bool | None = None
+    inactive_ciod_module_name: str = ""
+    inactive_ciod_module_usage: str = ""
+    inactive_ciod_module_condition_eval: ConditionEval = ConditionEval.NA
+    in_ciod_at_other_path: bool = False
+
+
 class ValidationOptions(BaseModel):
     """Per-request execution options for single-file and batch validation runs."""
 
@@ -156,6 +195,7 @@ class ElementAssessment(BaseModel):
     compliance_status: ComplianceStatus = ComplianceStatus.PASS
     error_codes: tuple[str, ...] = ()
     finding_detail: str = ""
+    unmapped_context: UnmappedElementContext | None = None
 
 
 class ReportArtifactPaths(BaseModel):

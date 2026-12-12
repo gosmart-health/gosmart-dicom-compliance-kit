@@ -21,6 +21,9 @@ from gosmart_dck.model.validation import (
     InstanceCsvPaths,
     IodAssessment,
     Part10Finding,
+    ReferencedModuleInfo,
+    UnmappedElementCause,
+    UnmappedElementContext,
 )
 
 _SEVERITY_CONSOLE_STYLE: dict[DiagnosticSeverity, str] = {
@@ -164,6 +167,7 @@ class CompilerDiagnostic:
     location: str
     expected: str = ""
     actual: str = ""
+    reason: str = ""
     help_text: str = ""
 
 
@@ -251,10 +255,239 @@ def _safe_actual_summary(row: ElementAssessment) -> str:
     return f"Present (VR={row.actual_vr or '-'}, VM={row.actual_vm if row.actual_vm is not None else '-'})"
 
 
+def _safe_unmapped_actual_summary(row: ElementAssessment) -> str:
+    if not row.present:
+        return "Absent from dataset"
+    if row.value_byte_length == 0:
+        return f"Present with empty value (VR={row.actual_vr or '-'}, VM=0, bytes=0)"
+    if row.phi_redacted or row.tag == "(0010,0010)" or row.actual_vr == "PN":
+        return (
+            f"Present (VR={row.actual_vr or '-'}, VM={row.actual_vm if row.actual_vm is not None else '-'}, "
+            f"bytes={row.value_byte_length or 0}, value=[REDACTED])"
+        )
+    return (
+        f"Present (VR={row.actual_vr or '-'}, VM={row.actual_vm if row.actual_vm is not None else '-'}, "
+        f"bytes={row.value_byte_length or 0})"
+    )
+
+
+def _ret_label(flag: bool | None) -> str:
+    if flag is True:
+        return "yes"
+    if flag is False:
+        return "no"
+    return "unknown"
+
+
+def _format_ref_modules(
+    modules: Sequence[ReferencedModuleInfo],
+    *,
+    max_items: int,
+    include_retirement: bool = False,
+) -> str:
+    if not modules:
+        return ""
+    shown = modules[:max_items]
+    parts: list[str] = []
+    for mod in shown:
+        if include_retirement:
+            parts.append(f"'{mod.module_name}' (retired={_ret_label(mod.is_retired)})")
+        else:
+            parts.append(mod.module_name)
+    text = ", ".join(parts)
+    remaining = len(modules) - len(shown)
+    if remaining > 0:
+        text = f"{text} (+{remaining} more)"
+    return text
+
+
+def _format_unmapped_diagnostic(
+    row: ElementAssessment,
+    ctx: UnmappedElementContext,
+) -> tuple[str, str, str, str]:
+    """Return zero-PHI (headline, expected_prefix, reason, help_text) for STANDARD_ELEMENT_NOT_IN_IOD."""
+    kw_suffix = f" {row.keyword}" if row.keyword else ""
+    ciod_short = f"CIOD '{ctx.ciod_name}'" if ctx.ciod_name else "active CIOD"
+    if ctx.ciod_name and ctx.sop_class_uid:
+        ciod_full = f"CIOD '{ctx.ciod_name}' ({ctx.sop_class_uid})"
+        expected_prefix = (
+            f"Type {row.requirement_type.value} (not in active CIOD '{ctx.ciod_name}' [{ctx.sop_class_uid}])"
+        )
+    elif ctx.ciod_name:
+        ciod_full = f"CIOD '{ctx.ciod_name}'"
+        expected_prefix = f"Type {row.requirement_type.value} (not in active CIOD '{ctx.ciod_name}')"
+    else:
+        ciod_full = f"CIOD ({ctx.sop_class_uid})" if ctx.sop_class_uid else "active CIOD"
+        expected_prefix = f"Type {row.requirement_type.value}"
+
+    if ctx.ciod_retired:
+        ciod_full = f"{ciod_full} [retired CIOD]"
+
+    attr_ret = _ret_label(ctx.attribute_retired)
+    mod_short = _format_ref_modules(ctx.referenced_modules, max_items=3)
+    mods_with_ret = _format_ref_modules(ctx.referenced_modules, max_items=5, include_retirement=True)
+
+    if ctx.cause == UnmappedElementCause.INACTIVE_CONDITIONAL_MODULE:
+        mod_name = ctx.inactive_ciod_module_name or "Conditional module"
+        cond_val = ctx.inactive_ciod_module_condition_eval.value
+        mod_ret = _ret_label(ctx.referenced_module_retired)
+        headline = (
+            f"Conditional-module element {row.tag}{kw_suffix} "
+            f"(module: {mod_name}, condition={cond_val}) not active in {ciod_short}"
+        )
+        reason = (
+            f"Attribute belongs to Conditional ({ctx.inactive_ciod_module_usage or 'C'}) module '{mod_name}' "
+            f"(module retired={mod_ret}; attribute retired={attr_ret}) of active {ciod_full}, "
+            f"but its module condition evaluated {cond_val}."
+        )
+        help_text = (
+            f"Remove this attribute when Conditional module '{mod_name}' does not apply, or ensure the dataset "
+            f"satisfies the module's inclusion condition in {ciod_short}."
+        )
+    elif ctx.cause == UnmappedElementCause.RETIRED_ATTRIBUTE:
+        if ctx.referenced_modules:
+            headline = f"Retired standard element {row.tag}{kw_suffix} (module: {mod_short}) not in {ciod_short}"
+            if len(ctx.referenced_modules) == 1:
+                m = ctx.referenced_modules[0]
+                reason = (
+                    f"Attribute is retired in DICOM PS3.6 (attribute retired=yes); referenced module "
+                    f"'{m.module_name}' (module retired={_ret_label(m.is_retired)}); not part of active {ciod_full}."
+                )
+            else:
+                reason = (
+                    f"Attribute is retired in DICOM PS3.6 (attribute retired=yes); referenced modules: "
+                    f"{mods_with_ret}; not part of active {ciod_full}."
+                )
+        else:
+            headline = f"Retired standard element {row.tag}{kw_suffix} not in {ciod_short}"
+            reason = (
+                f"Attribute is retired in DICOM PS3.6 (attribute retired=yes) and is not part of active "
+                f"{ciod_full} (no active defining module in Dictionary Service)."
+            )
+        help_text = (
+            f"Remove this retired DICOM PS3.6 attribute or migrate to its current replacement defined for {ciod_short}."
+        )
+    elif ctx.cause == UnmappedElementCause.RETIRED_MODULE:
+        headline = f"Retired-module standard element {row.tag}{kw_suffix} (module: {mod_short}) not in {ciod_short}"
+        if len(ctx.referenced_modules) == 1:
+            m = ctx.referenced_modules[0]
+            reason = (
+                f"Attribute (attribute retired={attr_ret}) belongs to retired DICOM module '{m.module_name}' "
+                f"(module retired=yes), which is not a module of {ciod_full}."
+            )
+        else:
+            reason = (
+                f"Attribute (attribute retired={attr_ret}) belongs to retired DICOM modules {mods_with_ret}, "
+                f"none of which are modules of {ciod_full}."
+            )
+        help_text = (
+            f"Remove attributes from retired module '{mod_short}' or migrate to its replacement module in {ciod_short}."
+        )
+    elif ctx.cause == UnmappedElementCause.OUT_OF_IOD_MODULE:
+        headline = f"Out-of-IOD standard element {row.tag}{kw_suffix} (module: {mod_short}) not in {ciod_short}"
+        if len(ctx.referenced_modules) == 1:
+            m = ctx.referenced_modules[0]
+            placement = (
+                f"which is not permitted at path '{row.attribute_path}' in {ciod_full}"
+                if ctx.in_ciod_at_other_path
+                else f"which is not a module of {ciod_full}"
+            )
+            reason = (
+                f"Active PS3.6 attribute (attribute retired={attr_ret}) belongs to module '{m.module_name}' "
+                f"(module retired={_ret_label(m.is_retired)}), {placement}."
+            )
+        else:
+            placement = (
+                f"not permitted at path '{row.attribute_path}' in {ciod_full}"
+                if ctx.in_ciod_at_other_path
+                else f"none of which are modules of {ciod_full}"
+            )
+            reason = (
+                f"Active PS3.6 attribute (attribute retired={attr_ret}) belongs to modules {mods_with_ret}; "
+                f"{placement}."
+            )
+        if ctx.in_ciod_at_other_path:
+            help_text = (
+                f"Move this attribute to its normative sequence path within '{mod_short}' for {ciod_short}, "
+                f"or remove it from path '{row.attribute_path}'."
+            )
+        elif ctx.sop_class_uid:
+            help_text = (
+                f"Remove this out-of-IOD attribute from module '{mod_short}' if not needed in {ciod_short}, "
+                f"or verify whether SOPClassUID '{ctx.sop_class_uid}' is intended."
+            )
+        else:
+            help_text = (
+                f"Remove this out-of-IOD attribute from module '{mod_short}' if not needed in {ciod_short}, "
+                "or verify whether SOPClassUID is intended."
+            )
+    elif ctx.cause == UnmappedElementCause.OUT_OF_IOD_UNKNOWN_MODULE:
+        headline = f"Out-of-IOD standard element {row.tag}{kw_suffix} not in {ciod_short}"
+        reason = (
+            f"Active PS3.6 attribute (attribute retired=no) is not defined in any active module of {ciod_full}; "
+            "defining module & module retirement status not provided by Dictionary Service."
+        )
+        if ctx.sop_class_uid and ctx.ciod_name:
+            help_text = (
+                f"Verify whether SOPClassUID '{ctx.sop_class_uid}' ('{ctx.ciod_name}') is intended, or remove this "
+                "out-of-IOD attribute (the attribute is not retired in PS3.6)."
+            )
+        else:
+            help_text = (
+                "Verify whether the file uses the intended SOPClassUID, or remove this out-of-IOD attribute "
+                "(the attribute is not retired in PS3.6)."
+            )
+    else:
+        headline = f"Unmapped standard element {row.tag}{kw_suffix} not in {ciod_short}"
+        reason = (
+            f"Standard element is not part of active {ciod_full}; "
+            "attribute and defining module retirement status could not be determined."
+        )
+        help_text = _ELEMENT_HELP_BY_CODE["STANDARD_ELEMENT_NOT_IN_IOD"]
+
+    extra_codes = [c for c in row.error_codes if c != "STANDARD_ELEMENT_NOT_IN_IOD"]
+    if extra_codes:
+        headline = f"{headline} (+ {', '.join(extra_codes)})"
+
+    return headline, expected_prefix, reason, help_text
+
+
 def _element_to_diagnostic(file_name: str, row: ElementAssessment) -> CompilerDiagnostic:
     sev = DiagnosticSeverity.ERROR if row.compliance_status == ComplianceStatus.FAIL else DiagnosticSeverity.WARNING
     primary_code = row.error_codes[0] if row.error_codes else f"ELEMENT_{row.compliance_status.value}"
     kw_suffix = f" {row.keyword}" if row.keyword else ""
+
+    if primary_code == "STANDARD_ELEMENT_NOT_IN_IOD" and row.unmapped_context is not None:
+        headline, expected_prefix, reason, unmapped_help = _format_unmapped_diagnostic(row, row.unmapped_context)
+        expected_parts = [expected_prefix]
+        if row.expected_vr:
+            expected_parts.append(f"VR={row.expected_vr}")
+        if row.expected_vm:
+            expected_parts.append(f"VM={row.expected_vm}")
+
+        help_items: list[str] = [unmapped_help]
+        for code in row.error_codes:
+            if code == "STANDARD_ELEMENT_NOT_IN_IOD":
+                continue
+            hint = _ELEMENT_HELP_BY_CODE.get(code)
+            if hint and hint not in help_items:
+                help_items.append(hint)
+
+        return CompilerDiagnostic(
+            severity=sev,
+            code=primary_code,
+            headline=headline,
+            file_name=file_name,
+            stage="Stage 3 (Element)",
+            location=(
+                f"{file_name} :: Stage 3 (Element) :: {row.module_or_macro or 'Dataset'} :: {row.attribute_path}"
+            ),
+            expected=", ".join(expected_parts),
+            actual=_safe_unmapped_actual_summary(row),
+            reason=reason,
+            help_text=" ".join(help_items),
+        )
+
     headline = f"Element {row.tag}{kw_suffix} ({row.module_or_macro or 'Dataset'})"
     if primary_code.startswith("MISSING_"):
         headline = f"Missing {row.requirement_type.value} element {row.tag}{kw_suffix}"
@@ -271,7 +504,7 @@ def _element_to_diagnostic(file_name: str, row: ElementAssessment) -> CompilerDi
     if row.expected_vm:
         expected_parts.append(f"VM={row.expected_vm}")
 
-    help_items: list[str] = []
+    help_items = []
     for code in row.error_codes:
         hint = _ELEMENT_HELP_BY_CODE.get(code)
         if hint and hint not in help_items:
@@ -394,6 +627,8 @@ def render_diagnostic_plain_lines(diag: CompilerDiagnostic) -> list[str]:
         lines.append(f"   | expected: {diag.expected}")
     if diag.actual:
         lines.append(f"   |   actual: {diag.actual}")
+    if diag.reason:
+        lines.append(f"   |   reason: {diag.reason}")
     if diag.help_text:
         lines.append(f"   = help: {diag.help_text}")
     return lines
@@ -423,6 +658,8 @@ def render_compiler_diagnostics_console(
             console.print(f"   [dim]|[/dim] expected: {escape(diag.expected)}")
         if diag.actual:
             console.print(f"   [dim]|[/dim]   actual: {escape(diag.actual)}")
+        if diag.reason:
+            console.print(f"   [dim]|[/dim]   reason: {escape(diag.reason)}")
         if diag.help_text:
             console.print(f"   [green]= help:[/green] {escape(diag.help_text)}")
 

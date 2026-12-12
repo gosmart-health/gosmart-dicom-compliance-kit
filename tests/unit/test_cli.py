@@ -762,3 +762,192 @@ def test_cli_compiler_diagnostics_console_log_and_pn_policies(tmp_path: Path) ->
         assert "= help:" in text
         assert "PN_EXTENDED_CHECK_SKIPPED" not in text
         assert "SECRET_PHI_NAME" not in text
+
+
+def test_cli_unmapped_element_diagnostics_show_module_retirement_and_keep_phi_redacted(tmp_path: Path) -> None:
+    from models.dictionary import ConditionExpr, ConditionOperator, DefiningModuleRef
+    from pydicom.dataelem import DataElement
+
+    sop_uid = "1.2.840.113619.2.55.3.500.1"
+    dcm_path = _write_synthetic_ct(tmp_path / "unmapped_cases.dcm", sop_instance_uid=sop_uid)
+    ds = pydicom.dcmread(dcm_path)
+    # 1. PHI-redacted out-of-IOD attribute in active module
+    ds.add(DataElement(0x00400003, "TM", "143025"))
+    # 2. Active attribute in retired defining module
+    ds.add(DataElement(0x00400001, "AE", "OLD_WORKLIST_AE"))
+    # 3. Retired PS3.6 attribute without defining module
+    ds.add(DataElement(0x00101000, "LO", "PHI_OTHER_ID_888"))
+    # 4. Active attribute without defining_modules metadata from Dictionary Service
+    ds.add(DataElement(0x00400004, "DA", "20260401"))
+    # 5. Inactive conditional module attribute (Modality == CT, condition requires MR)
+    ds.add(DataElement(0x00180080, "DS", "500"))
+    ds.save_as(dcm_path)
+
+    base_client = _make_mock_ct_client()
+    base_ciod = base_client.get_ciod_specification(CT_SOP_CLASS_UID)
+    assert base_ciod is not None
+
+    extended_ciod = CiodSpecification(
+        sop_class_uid=base_ciod.sop_class_uid,
+        ciod_id=base_ciod.ciod_id,
+        ciod_name=base_ciod.ciod_name,
+        modules=(
+            *base_ciod.modules,
+            ModuleUsageSpec(
+                module_id="mr-only-cond",
+                module_name="MR Image",
+                information_entity="Image",
+                usage=resolve_module_usage("C"),
+                structured_condition=ConditionExpr(
+                    operator=ConditionOperator.TAG_EQUALS,
+                    tag="00080060",
+                    value="MR",
+                ),
+            ),
+        ),
+    )
+
+    container_elements = {
+        "patient": base_client.get_container_elements("patient"),
+        "sop-common": base_client.get_container_elements("sop-common"),
+        "image-pixel": base_client.get_container_elements("image-pixel"),
+        "mr-only-cond": (ElementRequirementSpec(path="mr-only-cond:00180080", tag="00180080", requirement_type="1"),),
+    }
+
+    elements = dict(base_client._elements)
+    elements.update(
+        {
+            "00400003": ElementDictionaryEntry(
+                tag="00400003",
+                keyword="ScheduledProcedureStepStartTime",
+                allowed_vrs=("TM",),
+                vm_spec="1",
+                is_retired=False,
+                ps315_confidentiality_basic=True,
+                defining_modules=(
+                    DefiningModuleRef(
+                        module_id="scheduled-procedure-step",
+                        module_name="Scheduled Procedure Step",
+                        is_retired=False,
+                    ),
+                ),
+            ),
+            "00400001": ElementDictionaryEntry(
+                tag="00400001",
+                keyword="ScheduledStationAETitle",
+                allowed_vrs=("AE",),
+                vm_spec="1-n",
+                is_retired=False,
+                defining_modules=(
+                    DefiningModuleRef(
+                        module_id="retired-worklist",
+                        module_name="Retired Worklist",
+                        is_retired=True,
+                    ),
+                ),
+            ),
+            "00101000": ElementDictionaryEntry(
+                tag="00101000",
+                keyword="OtherPatientIDs",
+                allowed_vrs=("LO",),
+                vm_spec="1-n",
+                is_retired=True,
+                ps315_confidentiality_basic=True,
+                defining_modules=(),
+            ),
+            "00400004": ElementDictionaryEntry(
+                tag="00400004",
+                keyword="ScheduledProcedureStepEndDate",
+                allowed_vrs=("DA",),
+                vm_spec="1",
+                is_retired=False,
+                ps315_confidentiality_basic=True,
+                defining_modules=(),
+            ),
+            "00180080": ElementDictionaryEntry(
+                tag="00180080",
+                keyword="RepetitionTime",
+                allowed_vrs=("DS",),
+                vm_spec="1",
+                is_retired=False,
+                defining_modules=(
+                    DefiningModuleRef(module_id="mr-only-cond", module_name="MR Image", is_retired=False),
+                ),
+            ),
+        }
+    )
+
+    client = MockDictionaryClient(
+        dictionary_version="2026a-unmapped-cli",
+        ciods={CT_SOP_CLASS_UID: extended_ciod},
+        container_elements=container_elements,
+        elements=elements,
+    )
+
+    out_dir = tmp_path / "out"
+    cfg = Settings(_env_file=None, REDACT_PHI=True)  # type: ignore[call-arg]
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    exit_code = execute_cli_validation(
+        input_file=dcm_path,
+        output_folder=out_dir,
+        verbose=True,
+        settings=cfg,
+        validator=ComplianceValidator(dictionary_client=client, settings=cfg),
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_buf, force_terminal=False, width=300),
+        err_console=Console(file=err_buf, force_terminal=False, width=300),
+    )
+
+    assert exit_code == 0
+    assert err_buf.getvalue() == ""
+
+    console_text = out_buf.getvalue()
+    log_text = (out_dir / "gosmart_dck_diagnostics.log").read_text(encoding="utf-8")
+
+    for text in (console_text, log_text):
+        # PHI values must remain strictly redacted
+        assert "143025" not in text
+        assert "PHI_OTHER_ID_888" not in text
+        assert "20260401" not in text
+        assert "value=[REDACTED]" in text
+
+        # 1. Active out-of-IOD module
+        assert "Scheduled Procedure Step (out-of-IOD)" in text
+        assert (
+            "reason: Active PS3.6 attribute (attribute retired=no) belongs to module 'Scheduled Procedure Step' "
+            "(module retired=no), which is not a module of CIOD 'CT Image' (1.2.840.10008.5.1.4.1.1.2)."
+        ) in text
+        assert "Remove this out-of-IOD attribute from module 'Scheduled Procedure Step'" in text
+
+        # 2. Retired module
+        assert "Retired Worklist (retired)" in text
+        assert "belongs to retired DICOM module 'Retired Worklist' (module retired=yes)" in text
+        assert "Remove attributes from retired module 'Retired Worklist'" in text
+
+        # 3. Retired attribute
+        assert "Unmapped (retired; not in CT Image)" in text
+        assert "Attribute is retired in DICOM PS3.6 (attribute retired=yes)" in text
+        assert "Remove this retired DICOM PS3.6 attribute" in text
+
+        # 4. Unknown defining module fallback
+        assert "defining module & module retirement status not provided by Dictionary Service" in text
+        assert "(the attribute is not retired in PS3.6)" in text
+
+        # 5. Inactive conditional module
+        assert "MR Image (inactive: NOT_MET)" in text
+        assert "Conditional (C) module 'MR Image' (module retired=no; attribute retired=no)" in text
+        assert "evaluated NOT_MET" in text
+
+    # Verify element.csv preserves exact 20-column schema and enriched module_or_macro / finding_detail
+    elem_csv_path = out_dir / f"{sop_uid}.warn.element.csv"
+    assert elem_csv_path.is_file()
+    with elem_csv_path.open("r", encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert tuple(rows[0]) == ELEMENT_CSV_COLUMNS
+    header_idx = {name: i for i, name in enumerate(rows[0])}
+    by_path = {row[header_idx["attribute_path"]]: row for row in rows[1:]}
+    assert by_path["00400003"][header_idx["module_or_macro"]] == "Scheduled Procedure Step (out-of-IOD)"
+    assert by_path["00400003"][header_idx["display_value"]] == "[REDACTED]"
+    assert "Scheduled Procedure Step" in by_path["00400003"][header_idx["finding_detail"]]
+    assert "143025" not in by_path["00400003"][header_idx["finding_detail"]]

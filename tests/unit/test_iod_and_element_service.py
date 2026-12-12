@@ -380,3 +380,263 @@ def test_iod_and_element_services_fail_fast_on_dictionary_error() -> None:
 
     with pytest.raises(DictionaryServiceError):
         ElementValidatorService(down).validate(ds, run_id="down-elem", ciod=None)
+
+
+def test_unmapped_standard_element_classification_causes_and_immutability() -> None:
+    import pytest
+    from models.dictionary import DefiningModuleRef
+    from pydantic import ValidationError
+
+    from gosmart_dck.model.validation import UnmappedElementCause
+
+    ct_sop = "1.2.840.10008.5.1.4.1.1.2"
+    ciod = CiodSpecification(
+        sop_class_uid=ct_sop,
+        ciod_id="ct-image",
+        ciod_name="CT Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="patient",
+                module_name="Patient",
+                information_entity="Patient",
+                usage=resolve_module_usage("M"),
+            ),
+            ModuleUsageSpec(
+                module_id="ct-only-cond",
+                module_name="CT Conditional Module",
+                information_entity="Image",
+                usage=resolve_module_usage("C"),
+                structured_condition=ConditionExpr(
+                    operator=ConditionOperator.TAG_EQUALS,
+                    tag="00080060",
+                    value="CT",
+                ),
+            ),
+        ),
+    )
+
+    container_elements = {
+        "patient": (
+            ElementRequirementSpec(path="patient:00080016", tag="00080016", requirement_type="1"),
+            ElementRequirementSpec(path="patient:00080018", tag="00080018", requirement_type="1"),
+            ElementRequirementSpec(path="patient:00080060", tag="00080060", requirement_type="1"),
+            ElementRequirementSpec(path="patient:00082218", tag="00082218", requirement_type="3"),
+            ElementRequirementSpec(path="patient:00082218:00080100", tag="00080100", requirement_type="1"),
+        ),
+        "ct-only-cond": (ElementRequirementSpec(path="ct-only-cond:00180050", tag="00180050", requirement_type="1"),),
+    }
+
+    elements = {
+        "00080016": ElementDictionaryEntry(tag="00080016", keyword="SOPClassUID", allowed_vrs=("UI",), vm_spec="1"),
+        "00080018": ElementDictionaryEntry(tag="00080018", keyword="SOPInstanceUID", allowed_vrs=("UI",), vm_spec="1"),
+        "00080060": ElementDictionaryEntry(tag="00080060", keyword="Modality", allowed_vrs=("CS",), vm_spec="1"),
+        # 1. Inactive Conditional module tag (Modality != "CT" -> NOT_MET)
+        "00180050": ElementDictionaryEntry(
+            tag="00180050",
+            keyword="SliceThickness",
+            allowed_vrs=("DS",),
+            vm_spec="1",
+            is_retired=False,
+            defining_modules=(
+                DefiningModuleRef(module_id="ct-only-cond", module_name="CT Conditional Module", is_retired=False),
+            ),
+        ),
+        # 2a. Retired attribute without defining modules
+        "00101000": ElementDictionaryEntry(
+            tag="00101000",
+            keyword="OtherPatientIDs",
+            allowed_vrs=("LO",),
+            vm_spec="1-n",
+            is_retired=True,
+            ps315_confidentiality_basic=True,
+            defining_modules=(),
+        ),
+        # 2b. Retired attribute with defining module
+        "00324000": ElementDictionaryEntry(
+            tag="00324000",
+            keyword="StudyComments",
+            allowed_vrs=("LT",),
+            vm_spec="1",
+            is_retired=True,
+            defining_modules=(
+                DefiningModuleRef(module_id="legacy-study", module_name="Legacy Study", is_retired=True),
+            ),
+        ),
+        # 3. Active attribute whose defining module(s) are all retired
+        "00400001": ElementDictionaryEntry(
+            tag="00400001",
+            keyword="ScheduledStationAETitle",
+            allowed_vrs=("AE",),
+            vm_spec="1-n",
+            is_retired=False,
+            defining_modules=(
+                DefiningModuleRef(module_id="retired-worklist", module_name="Retired Worklist", is_retired=True),
+            ),
+        ),
+        # 4a. Active PHI attribute in active out-of-IOD module
+        "00400003": ElementDictionaryEntry(
+            tag="00400003",
+            keyword="ScheduledProcedureStepStartTime",
+            allowed_vrs=("TM",),
+            vm_spec="1",
+            is_retired=False,
+            ps315_confidentiality_basic=True,
+            defining_modules=(
+                DefiningModuleRef(
+                    module_id="scheduled-procedure-step",
+                    module_name="Scheduled Procedure Step",
+                    is_retired=False,
+                ),
+            ),
+        ),
+        # 4b. Active attribute with duplicate + >5 defining modules (dedup & truncation)
+        "00180060": ElementDictionaryEntry(
+            tag="00180060",
+            keyword="KVP",
+            allowed_vrs=("DS",),
+            vm_spec="1",
+            is_retired=False,
+            defining_modules=(
+                DefiningModuleRef(module_id="m1", module_name="Mod Alpha", is_retired=False),
+                DefiningModuleRef(module_id="m1-dup", module_name="Mod Alpha", is_retired=False),
+                DefiningModuleRef(module_id="m2", module_name="Mod Beta", is_retired=False),
+                DefiningModuleRef(module_id="m3", module_name="Mod Gamma", is_retired=False),
+                DefiningModuleRef(module_id="m4", module_name="Mod Delta", is_retired=False),
+                DefiningModuleRef(module_id="m5", module_name="Mod Epsilon", is_retired=False),
+                DefiningModuleRef(module_id="m6", module_name="Mod Zeta", is_retired=False),
+            ),
+        ),
+        # 4c. Active attribute whose defining module IS in active CIOD, but tag placed at wrong (root) path
+        "00080100": ElementDictionaryEntry(
+            tag="00080100",
+            keyword="CodeValue",
+            allowed_vrs=("SH",),
+            vm_spec="1",
+            is_retired=False,
+            defining_modules=(DefiningModuleRef(module_id="patient", module_name="Patient", is_retired=False),),
+        ),
+        # 5. Active attribute without defining_modules metadata from Dictionary Service
+        "00400004": ElementDictionaryEntry(
+            tag="00400004",
+            keyword="ScheduledProcedureStepEndDate",
+            allowed_vrs=("DA",),
+            vm_spec="1",
+            is_retired=False,
+            ps315_confidentiality_basic=True,
+            defining_modules=(),
+        ),
+    }
+
+    mock_client = MockDictionaryClient(
+        ciods={ct_sop: ciod},
+        container_elements=container_elements,
+        elements=elements,
+    )
+    elem_service = ElementValidatorService(mock_client)
+
+    ds = Dataset()
+    ds.SOPClassUID = ct_sop
+    ds.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9100"
+    ds.Modality = "MR"  # Makes ct-only-cond evaluate NOT_MET
+    ds.add(DataElement(0x00180050, "DS", "1.5"))
+    ds.add(DataElement(0x00101000, "LO", "SENSITIVE-OTHER-ID-77"))
+    ds.add(DataElement(0x00324000, "LT", "Legacy comment"))
+    ds.add(DataElement(0x00400001, "AE", "STATION_A"))
+    ds.add(DataElement(0x00400003, "TM", "143025"))
+    ds.add(DataElement(0x00180060, "DS", "120"))
+    ds.add(DataElement(0x00080100, "SH", "CODE1"))
+    ds.add(DataElement(0x00400004, "DA", "20260401"))
+    # 6. Unknown even-group standard tag not in Dictionary Service or pydicom datadict
+    ds.add(DataElement(0x00407777, "LO", "UNKNOWN_STD"))
+
+    rows = elem_service.validate(ds, run_id="run-unmapped", ciod=ciod, redact_phi=True)
+    by_path = {r.attribute_path: r for r in rows}
+
+    # 1. INACTIVE_CONDITIONAL_MODULE
+    r_cond = by_path["00180050"]
+    assert r_cond.compliance_status == ComplianceStatus.WARN
+    assert r_cond.error_codes == ("STANDARD_ELEMENT_NOT_IN_IOD",)
+    assert r_cond.module_or_macro == "CT Conditional Module (inactive: NOT_MET)"
+    assert r_cond.unmapped_context is not None
+    assert r_cond.unmapped_context.cause == UnmappedElementCause.INACTIVE_CONDITIONAL_MODULE
+    assert r_cond.unmapped_context.inactive_ciod_module_name == "CT Conditional Module"
+    assert r_cond.unmapped_context.inactive_ciod_module_condition_eval == ConditionEval.NOT_MET
+    assert r_cond.unmapped_context.referenced_module_retired is False
+    assert "NOT_MET" in r_cond.finding_detail
+
+    # Immutability check on frozen DTOs
+    with pytest.raises(ValidationError):
+        r_cond.unmapped_context.ciod_name = "Mutated"  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        r_cond.unmapped_context.referenced_modules[0].module_name = "Mutated"  # type: ignore[misc]
+
+    # 2a. RETIRED_ATTRIBUTE without defining modules (and PHI redacted)
+    r_ret_attr = by_path["00101000"]
+    assert r_ret_attr.unmapped_context is not None
+    assert r_ret_attr.unmapped_context.cause == UnmappedElementCause.RETIRED_ATTRIBUTE
+    assert r_ret_attr.unmapped_context.attribute_retired is True
+    assert r_ret_attr.module_or_macro == "Unmapped (retired; not in CT Image)"
+    assert r_ret_attr.phi_redacted is True
+    assert r_ret_attr.display_value == REDACTED_PLACEHOLDER
+    assert "SENSITIVE-OTHER-ID-77" not in r_ret_attr.finding_detail
+    assert "attribute retired=yes" in r_ret_attr.finding_detail
+
+    # 2b. RETIRED_ATTRIBUTE with retired defining module
+    r_ret_attr_mod = by_path["00324000"]
+    assert r_ret_attr_mod.unmapped_context is not None
+    assert r_ret_attr_mod.unmapped_context.cause == UnmappedElementCause.RETIRED_ATTRIBUTE
+    assert r_ret_attr_mod.unmapped_context.referenced_module_retired is True
+    assert r_ret_attr_mod.module_or_macro == "Legacy Study (retired)"
+    assert "'Legacy Study' (retired=yes)" in r_ret_attr_mod.finding_detail
+
+    # 3. RETIRED_MODULE (active attribute, retired module)
+    r_ret_mod = by_path["00400001"]
+    assert r_ret_mod.unmapped_context is not None
+    assert r_ret_mod.unmapped_context.cause == UnmappedElementCause.RETIRED_MODULE
+    assert r_ret_mod.unmapped_context.attribute_retired is False
+    assert r_ret_mod.unmapped_context.referenced_module_retired is True
+    assert r_ret_mod.module_or_macro == "Retired Worklist (retired)"
+    assert "module retired=yes" in r_ret_mod.finding_detail
+
+    # 4a. OUT_OF_IOD_MODULE (active PHI attribute, active module)
+    r_out_mod = by_path["00400003"]
+    assert r_out_mod.unmapped_context is not None
+    assert r_out_mod.unmapped_context.cause == UnmappedElementCause.OUT_OF_IOD_MODULE
+    assert r_out_mod.unmapped_context.attribute_retired is False
+    assert r_out_mod.unmapped_context.referenced_module_retired is False
+    assert r_out_mod.unmapped_context.in_ciod_at_other_path is False
+    assert r_out_mod.module_or_macro == "Scheduled Procedure Step (out-of-IOD)"
+    assert r_out_mod.phi_redacted is True
+    assert r_out_mod.display_value == REDACTED_PLACEHOLDER
+    assert "143025" not in r_out_mod.finding_detail
+    assert "Scheduled Procedure Step" in r_out_mod.finding_detail
+    assert "module retired=no" in r_out_mod.finding_detail
+
+    # 4b. Deduplication and truncation across many defining modules
+    r_multi = by_path["00180060"]
+    assert r_multi.unmapped_context is not None
+    assert len(r_multi.unmapped_context.referenced_modules) == 6
+    assert r_multi.module_or_macro == "Mod Alpha, Mod Beta, Mod Gamma (+3 more) (out-of-IOD)"
+    assert "(+1 more)" in r_multi.finding_detail
+
+    # 4c. Same-CIOD module at wrong (root) path
+    r_wrong_path = by_path["00080100"]
+    assert r_wrong_path.unmapped_context is not None
+    assert r_wrong_path.unmapped_context.cause == UnmappedElementCause.OUT_OF_IOD_MODULE
+    assert r_wrong_path.unmapped_context.in_ciod_at_other_path is True
+    assert "not permitted at path '00080100'" in r_wrong_path.finding_detail
+
+    # 5. OUT_OF_IOD_UNKNOWN_MODULE (active attribute, no defining_modules from Dictionary Service)
+    r_unknown_mod = by_path["00400004"]
+    assert r_unknown_mod.unmapped_context is not None
+    assert r_unknown_mod.unmapped_context.cause == UnmappedElementCause.OUT_OF_IOD_UNKNOWN_MODULE
+    assert r_unknown_mod.module_or_macro == "Unmapped (not in CT Image)"
+    assert "not provided by Dictionary Service" in r_unknown_mod.finding_detail
+    assert "20260401" not in r_unknown_mod.finding_detail
+
+    # 6. UNKNOWN_STANDARD_TAG
+    r_unknown_tag = by_path["00407777"]
+    assert r_unknown_tag.unmapped_context is not None
+    assert r_unknown_tag.unmapped_context.cause == UnmappedElementCause.UNKNOWN_STANDARD_TAG
+    assert r_unknown_tag.unmapped_context.attribute_retired is None
+    assert r_unknown_tag.module_or_macro == "Unmapped (not in CT Image)"

@@ -1,9 +1,10 @@
 """Stage 3: Recursive DICOM Data Element, VR/VM/Length, CID, and Private Tag validation service."""
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Final
 
 from models.dictionary import (
@@ -13,7 +14,7 @@ from models.dictionary import (
     ElementRequirementSpec,
 )
 from pydicom.charset import convert_encodings
-from pydicom.datadict import dictionary_has_tag, dictionary_keyword, dictionary_VM, dictionary_VR
+from pydicom.datadict import dictionary_has_tag, dictionary_keyword, dictionary_VM, dictionary_VR, get_entry
 from pydicom.dataelem import DataElement
 from pydicom.dataset import Dataset
 from pydicom.multival import MultiValue
@@ -29,7 +30,10 @@ from gosmart_dck.model.validation import (
     DiagnosticNotice,
     DiagnosticSeverity,
     ElementAssessment,
+    ReferencedModuleInfo,
     RequirementType,
+    UnmappedElementCause,
+    UnmappedElementContext,
 )
 from gosmart_dck.service.condition_service import ConditionEvaluatorService
 from gosmart_dck.service.dictionary_protocol import DictionaryClient
@@ -91,6 +95,7 @@ _REGEX_DS: Final[re.Pattern[str]] = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?
 _REGEX_CS: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9_ ]+$")
 _REGEX_UI: Final[re.Pattern[str]] = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
 _REGEX_VM_RANGE: Final[re.Pattern[str]] = re.compile(r"^(\d+)(?:-(\d+)?(n)?)?$", re.IGNORECASE)
+_SQ_INDEX_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\[\d+\]$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +105,280 @@ class _ActiveRule:
     container_cond_eval: ConditionEval
     segments: tuple[str, ...]
     spec: ElementRequirementSpec
+
+
+@dataclass(frozen=True, slots=True)
+class _InactiveModuleRef:
+    container_name: str
+    container_id: str
+    usage_code: str
+    cond_eval: ConditionEval
+    segments: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _InactiveRuleIndex:
+    exact: Mapping[tuple[str, ...], _InactiveModuleRef]
+    wildcards: tuple[_InactiveModuleRef, ...]
+
+
+def _concrete_path_to_segments(concrete_path: str) -> tuple[str, ...]:
+    return tuple(_SQ_INDEX_SUFFIX.sub("", seg) for seg in concrete_path.split(":") if seg)
+
+
+def _match_inactive_module(concrete_path: str, index: _InactiveRuleIndex | None) -> _InactiveModuleRef | None:
+    if index is None:
+        return None
+    segs = _concrete_path_to_segments(concrete_path)
+    exact_hit = index.exact.get(segs)
+    if exact_hit is not None:
+        return exact_hit
+    for ref in index.wildcards:
+        if len(ref.segments) != len(segs):
+            continue
+        try:
+            if all(matches_tag_pattern(pat, int(seg, 16)) for pat, seg in zip(ref.segments, segs, strict=True)):
+                return ref
+        except ValueError:
+            continue
+    return None
+
+
+def _extract_defining_modules(dict_entry: ElementDictionaryEntry | None) -> tuple[ReferencedModuleInfo, ...]:
+    if dict_entry is None:
+        return ()
+    raw_modules = getattr(dict_entry, "defining_modules", None)
+    if not raw_modules:
+        raw_modules = getattr(dict_entry, "modules", None)
+    if not raw_modules or isinstance(raw_modules, (str, bytes)):
+        return ()
+
+    seen: set[tuple[str, bool | None]] = set()
+    resolved: list[ReferencedModuleInfo] = []
+    for item in raw_modules:
+        mod_name = ""
+        mod_id = ""
+        is_retired: bool | None = None
+        if isinstance(item, str):
+            mod_name = item.strip()
+        elif isinstance(item, Mapping):
+            mod_name = str(item.get("module_name") or item.get("name") or "").strip()
+            mod_id = str(item.get("module_id") or item.get("id") or "").strip()
+            raw_ret = item.get("is_retired", item.get("retired"))
+            if raw_ret is not None:
+                is_retired = bool(raw_ret)
+        else:
+            mod_name = str(getattr(item, "module_name", None) or getattr(item, "name", None) or "").strip()
+            mod_id = str(getattr(item, "module_id", None) or getattr(item, "id", None) or "").strip()
+            raw_ret = getattr(item, "is_retired", getattr(item, "retired", None))
+            if raw_ret is not None:
+                is_retired = bool(raw_ret)
+
+        if not mod_name:
+            continue
+        dedup_key = (mod_name.lower(), is_retired)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        resolved.append(ReferencedModuleInfo(module_name=mod_name, module_id=mod_id, is_retired=is_retired))
+    return tuple(resolved)
+
+
+def _resolve_attribute_retired(tag_hex: str, dict_entry: ElementDictionaryEntry | None) -> bool | None:
+    if dict_entry is not None:
+        return bool(dict_entry.is_retired)
+    if len(tag_hex) == 8 and "X" not in tag_hex:
+        tag_int = int(tag_hex, 16)
+        if dictionary_has_tag(tag_int):
+            raw_retired = str(get_entry(tag_int)[3]).strip().lower()
+            return raw_retired == "retired"
+    return None
+
+
+def _format_module_list(
+    modules: Sequence[ReferencedModuleInfo],
+    *,
+    max_items: int,
+    include_retirement: bool = False,
+) -> str:
+    if not modules:
+        return ""
+    shown = modules[:max_items]
+    parts: list[str] = []
+    for mod in shown:
+        if include_retirement:
+            ret_label = "yes" if mod.is_retired is True else ("no" if mod.is_retired is False else "unknown")
+            parts.append(f"'{mod.module_name}' (retired={ret_label})")
+        else:
+            parts.append(mod.module_name)
+    text = ", ".join(parts)
+    remaining = len(modules) - len(shown)
+    if remaining > 0:
+        text = f"{text} (+{remaining} more)"
+    return text
+
+
+def _build_unmapped_assessment_context(
+    *,
+    tag_parens: str,
+    tag_hex: str,
+    concrete_path: str,
+    keyword: str,
+    ciod: CiodSpecification | None,
+    dict_entry: ElementDictionaryEntry | None,
+    inactive_ref: _InactiveModuleRef | None,
+) -> tuple[str, UnmappedElementContext, str]:
+    ciod_name = (ciod.ciod_name if ciod else "").strip()
+    sop_class_uid = (ciod.sop_class_uid if ciod else "").strip()
+    ciod_retired = bool(ciod.is_retired) if ciod is not None else False
+    ciod_label = (
+        f"CIOD '{ciod_name}' ({sop_class_uid})"
+        if ciod_name and sop_class_uid
+        else (f"CIOD '{ciod_name}'" if ciod_name else "active CIOD")
+    )
+
+    attribute_retired = _resolve_attribute_retired(tag_hex, dict_entry)
+    referenced_modules = _extract_defining_modules(dict_entry)
+
+    known_mod_flags = [mod.is_retired for mod in referenced_modules if mod.is_retired is not None]
+    referenced_module_retired: bool | None
+    if known_mod_flags and all(known_mod_flags):
+        referenced_module_retired = True
+    elif known_mod_flags and any(flag is False for flag in known_mod_flags):
+        referenced_module_retired = False
+    else:
+        referenced_module_retired = None
+
+    ciod_mod_ids = {m.module_id.strip().lower() for m in ciod.modules} if ciod else set()
+    ciod_mod_names = {m.module_name.strip().lower() for m in ciod.modules} if ciod else set()
+    shares_ciod_module = any(
+        (m.module_id and m.module_id.lower() in ciod_mod_ids) or (m.module_name.lower() in ciod_mod_names)
+        for m in referenced_modules
+    )
+
+    attr_ret_label = "yes" if attribute_retired is True else ("no" if attribute_retired is False else "unknown")
+
+    if inactive_ref is not None:
+        cause = UnmappedElementCause.INACTIVE_CONDITIONAL_MODULE
+        mod_label = f"{inactive_ref.container_name} (inactive: {inactive_ref.cond_eval.value})"
+        matched_ret: bool | None = None
+        for mod in referenced_modules:
+            if (mod.module_id and mod.module_id.lower() == inactive_ref.container_id.lower()) or (
+                mod.module_name.lower() == inactive_ref.container_name.lower()
+            ):
+                matched_ret = mod.is_retired
+                break
+        if matched_ret is None:
+            matched_ret = False
+        mod_ret_label = "yes" if matched_ret else "no"
+        detail = (
+            f"Standard element {tag_parens} ({keyword or 'unknown'}) belongs to Conditional module "
+            f"'{inactive_ref.container_name}' (module retired={mod_ret_label}; attribute retired={attr_ret_label}) "
+            f"of active {ciod_label}, but the module condition evaluated {inactive_ref.cond_eval.value}."
+        )
+        ctx = UnmappedElementContext(
+            cause=cause,
+            ciod_name=ciod_name,
+            sop_class_uid=sop_class_uid,
+            ciod_retired=ciod_retired,
+            attribute_retired=attribute_retired,
+            referenced_modules=referenced_modules,
+            referenced_module_retired=matched_ret,
+            inactive_ciod_module_name=inactive_ref.container_name,
+            inactive_ciod_module_usage=inactive_ref.usage_code,
+            inactive_ciod_module_condition_eval=inactive_ref.cond_eval,
+        )
+        return mod_label, ctx, detail
+
+    if attribute_retired is True:
+        cause = UnmappedElementCause.RETIRED_ATTRIBUTE
+        if referenced_modules:
+            mod_short = _format_module_list(referenced_modules, max_items=3)
+            suffix = "retired" if referenced_module_retired is True else "out-of-IOD"
+            mod_label = f"{mod_short} ({suffix})"
+            mods_desc = _format_module_list(referenced_modules, max_items=5, include_retirement=True)
+            detail = (
+                f"Standard element {tag_parens} ({keyword or 'unknown'}) is retired in DICOM PS3.6 "
+                f"(attribute retired=yes); referenced module(s): {mods_desc}; not part of active {ciod_label}."
+            )
+        else:
+            mod_label = f"Unmapped (retired; not in {ciod_name})" if ciod_name else "Unmapped (retired)"
+            detail = (
+                f"Standard element {tag_parens} ({keyword or 'unknown'}) is retired in DICOM PS3.6 "
+                f"(attribute retired=yes) and is not part of active {ciod_label} "
+                "(no active defining module in Dictionary Service)."
+            )
+    elif referenced_modules and referenced_module_retired is True:
+        cause = UnmappedElementCause.RETIRED_MODULE
+        mod_short = _format_module_list(referenced_modules, max_items=3)
+        mod_label = f"{mod_short} (retired)"
+        if len(referenced_modules) == 1:
+            detail = (
+                f"Standard element {tag_parens} ({keyword or 'unknown'}) belongs to retired DICOM module "
+                f"'{referenced_modules[0].module_name}' (module retired=yes; attribute retired={attr_ret_label}), "
+                f"which is not a module of {ciod_label}."
+            )
+        else:
+            mods_desc = _format_module_list(referenced_modules, max_items=5, include_retirement=True)
+            detail = (
+                f"Standard element {tag_parens} ({keyword or 'unknown'}) belongs to retired DICOM modules "
+                f"{mods_desc} (attribute retired={attr_ret_label}), none of which are modules of {ciod_label}."
+            )
+    elif referenced_modules:
+        cause = UnmappedElementCause.OUT_OF_IOD_MODULE
+        mod_short = _format_module_list(referenced_modules, max_items=3)
+        mod_label = f"{mod_short} (out-of-IOD)"
+        if len(referenced_modules) == 1:
+            mod_ret = referenced_modules[0].is_retired
+            mod_ret_label = "yes" if mod_ret is True else ("no" if mod_ret is False else "unknown")
+            placement_clause = (
+                f"which is not permitted at path '{concrete_path}' in {ciod_label}"
+                if shares_ciod_module
+                else f"which is not a module of {ciod_label}"
+            )
+            detail = (
+                f"Active PS3.6 attribute {tag_parens} ({keyword or 'unknown'}) (attribute retired={attr_ret_label}) "
+                f"belongs to module '{referenced_modules[0].module_name}' (module retired={mod_ret_label}), "
+                f"{placement_clause}."
+            )
+        else:
+            mods_desc = _format_module_list(referenced_modules, max_items=5, include_retirement=True)
+            placement_clause = (
+                f"not permitted at path '{concrete_path}' in {ciod_label}"
+                if shares_ciod_module
+                else f"none of which are modules of {ciod_label}"
+            )
+            detail = (
+                f"Active PS3.6 attribute {tag_parens} ({keyword or 'unknown'}) (attribute retired={attr_ret_label}) "
+                f"belongs to modules {mods_desc}; {placement_clause}."
+            )
+    elif attribute_retired is False:
+        cause = UnmappedElementCause.OUT_OF_IOD_UNKNOWN_MODULE
+        mod_label = f"Unmapped (not in {ciod_name})" if ciod_name else "Unmapped"
+        detail = (
+            f"Active PS3.6 attribute {tag_parens} ({keyword or 'unknown'}) (attribute retired=no) is not defined in "
+            f"any active module of {ciod_label}; defining module & module retirement status not provided by "
+            "Dictionary Service."
+        )
+    else:
+        cause = UnmappedElementCause.UNKNOWN_STANDARD_TAG
+        mod_label = f"Unmapped (not in {ciod_name})" if ciod_name else "Unmapped"
+        detail = (
+            f"Standard element {tag_parens} ({keyword or 'unknown'}) is not part of active {ciod_label}; "
+            "attribute and defining module retirement status could not be determined."
+        )
+
+    ctx = UnmappedElementContext(
+        cause=cause,
+        ciod_name=ciod_name,
+        sop_class_uid=sop_class_uid,
+        ciod_retired=ciod_retired,
+        attribute_retired=attribute_retired,
+        referenced_modules=referenced_modules,
+        referenced_module_retired=referenced_module_retired,
+        in_ciod_at_other_path=shares_ciod_module,
+    )
+    return mod_label, ctx, detail
 
 
 def _format_tag_parens(tag_hex_or_int: str | int) -> str:
@@ -230,7 +509,7 @@ class ElementValidatorService:
                 for tag_hex, entry in pool.map(_fetch_tag, sorted_tags):
                     dict_cache[tag_hex] = entry
 
-        active_rules = self._collect_active_rules(dataset, ciod)
+        active_rules, inactive_index = self._collect_active_rules(dataset, ciod)
         matched_concrete_paths: set[str] = set()
         assessments: list[ElementAssessment] = []
 
@@ -256,7 +535,8 @@ class ElementValidatorService:
             prefix="",
             run_id=run_id,
             instance_uid=instance_uid,
-            has_ciod=ciod is not None,
+            ciod=ciod,
+            inactive_index=inactive_index,
             redactor=active_redactor,
             encodings=encodings,
             dict_cache=dict_cache,
@@ -299,11 +579,56 @@ class ElementValidatorService:
             ),
         )
 
-    def _collect_active_rules(self, dataset: Dataset, ciod: CiodSpecification | None) -> list[_ActiveRule]:
+    def _collect_active_rules(
+        self,
+        dataset: Dataset,
+        ciod: CiodSpecification | None,
+    ) -> tuple[list[_ActiveRule], _InactiveRuleIndex]:
         if ciod is None:
-            return []
+            return [], _InactiveRuleIndex(exact=MappingProxyType({}), wildcards=())
 
         deduped: dict[tuple[str, ...], _ActiveRule] = {}
+        inactive_exact: dict[tuple[str, ...], _InactiveModuleRef] = {}
+        inactive_wildcards: list[_InactiveModuleRef] = []
+
+        def index_inactive_specs(
+            container_id: str,
+            container_name: str,
+            usage_code: str,
+            cond_eval: ConditionEval,
+            prefix_segments: tuple[str, ...] = (),
+            visited: frozenset[str] = frozenset(),
+        ) -> None:
+            if container_id in visited:
+                return
+            next_visited = visited | {container_id}
+            specs = self._safe_get_container_elements(container_id)
+            if not specs:
+                return
+            for spec in specs:
+                segs = prefix_segments + strip_container_prefix(spec.path, container_id)
+                if not segs:
+                    continue
+                ref = _InactiveModuleRef(
+                    container_name=container_name,
+                    container_id=container_id,
+                    usage_code=usage_code,
+                    cond_eval=cond_eval,
+                    segments=segs,
+                )
+                if any("X" in seg for seg in segs):
+                    inactive_wildcards.append(ref)
+                else:
+                    inactive_exact.setdefault(segs, ref)
+                for nested in spec.nested_macros:
+                    index_inactive_specs(
+                        nested.macro_id,
+                        f"{container_name}:{nested.macro_name}",
+                        usage_code,
+                        cond_eval,
+                        segs[:-1],
+                        next_visited,
+                    )
 
         def register_specs(
             container_id: str,
@@ -313,6 +638,7 @@ class ElementValidatorService:
             prefix_segments: tuple[str, ...] = (),
         ) -> None:
             if usage_code == "C" and cond_eval == ConditionEval.NOT_MET:
+                index_inactive_specs(container_id, container_name, usage_code, cond_eval, prefix_segments)
                 return
             specs = self._safe_get_container_elements(container_id)
             if not specs:
@@ -374,7 +700,11 @@ class ElementValidatorService:
             if has_per_frame_fg:
                 register_specs(fg.macro_id, fg.macro_name, u_code, c_eval, (_PER_FRAME_FG_TAG_HEX,))
 
-        return sorted(deduped.values(), key=lambda item: item.segments)
+        inactive_index = _InactiveRuleIndex(
+            exact=MappingProxyType(dict(inactive_exact)),
+            wildcards=tuple(inactive_wildcards),
+        )
+        return sorted(deduped.values(), key=lambda item: item.segments), inactive_index
 
     def _evaluate_rule(
         self,
@@ -512,7 +842,8 @@ class ElementValidatorService:
         prefix: str,
         run_id: str,
         instance_uid: str,
-        has_ciod: bool,
+        ciod: CiodSpecification | None,
+        inactive_index: _InactiveRuleIndex | None,
         redactor: PhiRedactor,
         encodings: tuple[str, ...],
         dict_cache: dict[str, ElementDictionaryEntry | None],
@@ -520,6 +851,7 @@ class ElementValidatorService:
         matched_concrete_paths: set[str],
         out_rows: list[ElementAssessment],
     ) -> None:
+        has_ciod = ciod is not None
         for elem in _iter_elements(current_ds):
             if elem.tag.group == 0x0002:
                 continue
@@ -549,6 +881,8 @@ class ElementValidatorService:
                         encodings=encodings,
                         dict_cache=dict_cache,
                         cid_cache=cid_cache,
+                        ciod=ciod,
+                        inactive_index=inactive_index,
                     )
                 )
 
@@ -561,7 +895,8 @@ class ElementValidatorService:
                             prefix=f"{concrete_path}[{idx}]",
                             run_id=run_id,
                             instance_uid=instance_uid,
-                            has_ciod=has_ciod,
+                            ciod=ciod,
+                            inactive_index=inactive_index,
                             redactor=redactor,
                             encodings=encodings,
                             dict_cache=dict_cache,
@@ -587,6 +922,8 @@ class ElementValidatorService:
         encodings: tuple[str, ...],
         dict_cache: dict[str, ElementDictionaryEntry | None],
         cid_cache: dict[str, ContextGroupSpecification | None],
+        ciod: CiodSpecification | None = None,
+        inactive_index: _InactiveRuleIndex | None = None,
     ) -> ElementAssessment:
         elem_hex = f"{elem.tag:08X}"
         is_private = elem.tag.is_private
@@ -599,6 +936,7 @@ class ElementValidatorService:
         error_codes: list[str] = []
         details: list[str] = []
         severity = ComplianceStatus.PASS
+        unmapped_ctx: UnmappedElementContext | None = None
 
         def flag(new_sev: ComplianceStatus, code: str, msg: str) -> None:
             nonlocal severity
@@ -626,10 +964,21 @@ class ElementValidatorService:
                         f"{_format_tag_parens(creator_tag)}.",
                     )
         elif req_type == RequirementType.UNEXPECTED:
+            inactive_ref = _match_inactive_module(concrete_path, inactive_index)
+            mod_label, unmapped_ctx, unmapped_detail = _build_unmapped_assessment_context(
+                tag_parens=_format_tag_parens(elem.tag),
+                tag_hex=elem_hex,
+                concrete_path=concrete_path,
+                keyword=keyword,
+                ciod=ciod,
+                dict_entry=dict_entry,
+                inactive_ref=inactive_ref,
+            )
+            module_or_macro = mod_label
             flag(
                 ComplianceStatus.WARN,
                 "STANDARD_ELEMENT_NOT_IN_IOD",
-                f"Standard element {_format_tag_parens(elem.tag)} ({keyword or 'unknown'}) is not part of active CIOD.",
+                unmapped_detail,
             )
 
         # 2. Type 1 / Type 1C non-empty value check (REQ-FUN-005)
@@ -720,6 +1069,7 @@ class ElementValidatorService:
             compliance_status=severity,
             error_codes=tuple(error_codes),
             finding_detail=" ".join(details),
+            unmapped_context=unmapped_ctx,
         )
 
     def _validate_lexical_and_length(

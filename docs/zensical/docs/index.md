@@ -37,7 +37,7 @@ flowchart LR
 ```
 
 !!! note "Active Development Status"
-    `gosmart-dck` (`v0.1.0`) implements the unified `/api/v1/validate` ingest API, path sandboxing, best-effort `pydicom` loader, 4-stage compliance pipeline (Part-10, Composite IOD/Macros, Data Elements/CID/PHI redaction, and `ImageQualityGate` pixel verification), inline RFC 4180 CSV report stream generation (`iod_csv`, `element_csv`, `pixel_csv`), and ephemeral `StorageManager`.
+    `gosmart-dck` (`v0.1.1`) implements the unified `/api/v1/validate` ingest API, path sandboxing, best-effort `pydicom` loader, 4-stage compliance pipeline (Part-10, Composite IOD/Macros, Data Elements/CID/PHI redaction, and `ImageQualityGate` pixel verification), inline RFC 4180 CSV report stream generation (`iod_csv`, `element_csv`, `pixel_csv`), and ephemeral `StorageManager`.
 
 ---
 
@@ -105,7 +105,7 @@ curl http://127.0.0.1:8082/health
 {
   "status": "ok",
   "service": "gosmart-dck",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "non_clinical_dev_tool": true
 }
 ```
