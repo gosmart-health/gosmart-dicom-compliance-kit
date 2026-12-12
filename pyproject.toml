@@ -1,6 +1,6 @@
 [project]
 name = "gosmart-dicom-compliance-kit"
-version = "0.1.0"
+version = "0.1.1"
 description = "GoSmart DICOM Compliance Kit (gosmart-dck)"
 readme = "README.md"
 license = "Apache-2.0"
@@ -8,13 +8,34 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.2",
+    "gosmart-models",
+    "httpx>=0.28.1",
     "numpy>=2.5.5",
-    "uvicorn>=0.55.0",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "pydicom>=3.0.2",
+    "pykka>=4.5.0",
+    "pylibjpeg>=2.1.0",
+    "pylibjpeg-openjpeg>=2.6.0",
+    "pylibjpeg-rle>=2.2.0",
+    "python-gdcm>=3.2.6",
+    "python-multipart>=0.0.33",
+    "rich>=15.0.0",
+    "structlog>=26.1.0",
+    "typer>=0.29.1",
+    "uvicorn[standard]>=0.55.0",
 ]
+
+[project.scripts]
+gosmart-dck = "gosmart_dck.cli.commands:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+markers = [
+    "integration: live integration tests against https://gosmart.health and https://ds.gosmart.health",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -25,6 +46,9 @@ packages = ["src/gosmart_dck"]
 
 [dependency-groups]
 dev = [
+    "cyclonedx-bom>=8.0.1",
+    "pip-audit>=2.7.0",
+    "pyrefly>=0.60.0",
     "pytest>=9.2.0",
     "ruff>=0.17.5",
 ]
@@ -48,3 +72,6 @@ select = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["gosmart_dck", "tests"]
+
+[tool.uv.sources]
+gosmart-models = { git = "https://github.com/gosmart-health/gosmart-models", branch = "main", subdirectory = "python" }

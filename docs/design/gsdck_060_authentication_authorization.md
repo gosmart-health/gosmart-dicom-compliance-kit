@@ -65,11 +65,11 @@ flowchart TB
     UpstreamAPI --> OutCred
 ```
 
-### 2.1 Filesystem Resource Authorization (`REQ-SEC-002`)
-Even when requests pass through a trusted loopback client or an upstream **LiteSpeed** / **Nginx** reverse proxy, `gosmart-dck` restricts filesystem access at the application layer:
-- All `file_path` and `directory_path` inputs are canonicalized via `Path.resolve(strict=True)`.
-- Remote URI schemes (`http://`, `https://`, `ftp://`, `s3://`, `gs://`), `..` parent-directory escapes, and symlinks resolving outside `GOSMART_DCK_ALLOWED_INPUT_DIRS` are rejected with HTTP `400` / `403`.
-- Source DICOM files are opened strictly in read-only binary mode (`REQ-SEC-007`).
+### 2.1 Local Filesystem & Remote URI Resource Controls (`REQ-SEC-002`)
+Even when requests pass through a trusted loopback client or an upstream **LiteSpeed** / **Nginx** reverse proxy, `gosmart-dck` enforces resource access controls at the application layer:
+- All local `file://` and filesystem path inputs are canonicalized via `Path.resolve(strict=True)`; non-local `file://` authorities, unsupported schemes (`ftp://`, `s3://`, `gs://`), `..` parent-directory escapes, and symlinks resolving outside `GOSMART_DCK_ALLOWED_INPUT_DIRS` are rejected without echoing host directory paths.
+- Remote `http://` and `https://` URI downloads are governed by `GOSMART_DCK_ALLOW_REMOTE_URIS` (default `True`), optional `GOSMART_DCK_ALLOWED_REMOTE_HOSTS`, `GOSMART_DCK_URI_FETCH_TIMEOUT_SEC` (`30.0`s), and streaming `GOSMART_DCK_MAX_UPLOAD_MB` (`512` MiB) cutoffs, with URL credentials and query strings stripped from tracked labels and logs.
+- Local source DICOM files are opened strictly in read-only binary mode (`REQ-SEC-007`), and validation results deliver CSV streams inline in JSON rather than exposing local files directly.
 
 ---
 

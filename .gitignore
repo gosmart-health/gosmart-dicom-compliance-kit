@@ -50,6 +50,8 @@ cover/
 logs/
 data/
 storage/
+reports/
+tests/rest-integrated/*.dcm
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -58,6 +60,7 @@ storage/
 .env
 .envrc
 .venv
+.venv-runtime/
 env/
 venv/
 ENV/
@@ -79,7 +82,14 @@ dmypy.json
 # Ruff
 .ruff_cache/
 
+# Generated SBOM & audit exports
+sbom-cyclonedx.json
+requirements.runtime.txt
+
 # Temporary / local artifacts
 tempCodeRunnerFile.py
 /ImplementationPlan.md
 /tmp/
+/tests/rest-integrated/http-client.private.env.json
+*.csv
+

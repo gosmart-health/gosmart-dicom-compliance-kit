@@ -1,0 +1,406 @@
+# Test GoSmart DICOM Compliance Kit (gosmart-dck) FastAPI endpoints
+#
+# Start the local server before running:
+#   uv run uvicorn gosmart_dck.main:app --host 127.0.0.1 --port 8082 --reload
+#
+# Select the "local" environment in the HTTP Client toolbar before running.
+#   {{base_url}} -> http-client.env.json (http://127.0.0.1:8082)
+#
+# Permanent GoSmart sample DICOM fixtures on https://gosmart.health/media/dicom/:
+#   - CR (1 file):       sample_cr/cr.dcm
+#   - MR (10-slice):     sample_mr/IM_0001 .. IM_0010
+#   - US (1 file, JPEG): sample_us/us.dcm
+#   - CT (10-slice):     sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.126768788*.dcm
+
+@sample_cr_uri = https://gosmart.health/media/dicom/sample_cr/cr.dcm
+@sample_us_uri = https://gosmart.health/media/dicom/sample_us/us.dcm
+@sample_ct_uri = https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687887.548548.dcm
+
+### 1. Health Check
+GET {{base_url}}/health
+Accept: application/json
+
+> {%
+    client.test("Health endpoint returns 200 OK and non-clinical dev flag", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "ok", "Expected status='ok'");
+        client.assert(response.body.service === "gosmart-dck", "Expected service='gosmart-dck'");
+        client.assert(response.body.non_clinical_dev_tool === true, "Expected non_clinical_dev_tool=true");
+    });
+%}
+
+### 2. OpenAPI Schema Discovery
+GET {{base_url}}/openapi.json
+Accept: application/json
+
+> {%
+    client.test("OpenAPI schema exposes unified /api/v1/validate endpoints", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.paths["/api/v1/validate"] !== undefined, "Missing /api/v1/validate");
+        client.assert(response.body.paths["/api/v1/validate/{run_id}"] !== undefined, "Missing /api/v1/validate/{run_id}");
+    });
+%}
+
+### 3. Validate Sample CR & US Instances via application/json (POST /api/v1/validate)
+POST {{base_url}}/api/v1/validate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uris": [
+    "{{sample_cr_uri}}",
+    "{{sample_us_uri}}"
+  ],
+  "options": {
+    "redact_phi": true,
+    "evaluate_pixels": true
+  }
+}
+
+> {%
+    client.test("Remote CR and US DICOMs complete 4-stage validation with inline CSV streams", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "COMPLETED", "Expected run status='COMPLETED'");
+        client.assert(response.body.total_submitted === 2, "Expected total_submitted=2");
+        client.assert(response.body.succeeded_count === 2, "Expected succeeded_count=2");
+        client.assert(response.body.failed_count === 0, "Expected failed_count=0");
+        for (var i = 0; i < 2; i++) {
+            var item = response.body.results[i];
+            client.assert(item.source_kind === "REMOTE_URI", "Expected source_kind='REMOTE_URI'");
+            client.assert(item.status === "COMPLETED", "Expected item status='COMPLETED'");
+            client.assert(item.sop_class_uid.length > 0, "Expected non-empty sop_class_uid");
+            client.assert(item.csv_streams.iod_csv && item.csv_streams.iod_csv.indexOf("run_id,") === 0, "Expected iod_csv header");
+            client.assert(item.csv_streams.element_csv && item.csv_streams.element_csv.indexOf("run_id,") === 0, "Expected element_csv header");
+            client.assert(item.csv_streams.pixel_csv && item.csv_streams.pixel_csv.indexOf("run_id,") === 0, "Expected pixel_csv header");
+        }
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("run_id", response.body.run_id);
+    }
+%}
+
+### 4. Retrieve Tracked Run & Inline CSV Streams (GET /api/v1/validate/{run_id})
+GET {{base_url}}/api/v1/validate/{{run_id}}
+Accept: application/json
+
+> {%
+    client.test("GET /api/v1/validate/{run_id} returns COMPLETED run state and inline CSVs", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.run_id === client.global.get("run_id"), "run_id mismatch");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.results.length === 2, "Expected 2 tracked results");
+    });
+%}
+
+### 5. Explicitly Purge Tracked Run (DELETE /api/v1/validate/{run_id})
+DELETE {{base_url}}/api/v1/validate/{{run_id}}
+Accept: application/json
+
+> {%
+    client.test("DELETE /api/v1/validate/{run_id} purges tracked resources", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "PURGED", "Expected status='PURGED'");
+        client.assert(response.body.deleted_count === 2, "Expected deleted_count=2");
+    });
+%}
+
+### 6. Confirm Purged Run Returns 404 (GET /api/v1/validate/{run_id})
+GET {{base_url}}/api/v1/validate/{{run_id}}
+Accept: application/json
+
+> {%
+    client.test("GET after DELETE returns 404 Not Found", function () {
+        client.assert(response.status === 404, "Expected HTTP 404");
+    });
+%}
+
+### 7. Validate Full 10-Slice MR Series Batch (sample_mr/IM_0001..IM_0010)
+POST {{base_url}}/api/v1/validate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uris": [
+    "https://gosmart.health/media/dicom/sample_mr/IM_0001",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0002",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0003",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0004",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0005",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0006",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0007",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0008",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0009",
+    "https://gosmart.health/media/dicom/sample_mr/IM_0010"
+  ],
+  "options": {
+    "redact_phi": true,
+    "evaluate_pixels": true
+  }
+}
+
+> {%
+    client.test("10-slice MR series completes validation with inline CSV streams", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.total_submitted === 10, "Expected total_submitted=10");
+        client.assert(response.body.succeeded_count === 10, "Expected succeeded_count=10");
+        client.assert(response.body.results[0].csv_streams.pixel_csv.indexOf(",MR,") > 0, "Expected MR modality in pixel_csv");
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("mr_series_run_id", response.body.run_id);
+    }
+%}
+
+### 8. Cleanup 10-Slice MR Series Run
+DELETE {{base_url}}/api/v1/validate/{{mr_series_run_id}}
+Accept: application/json
+
+> {%
+    client.test("Cleanup MR series run deletes 10 tracked records", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.deleted_count === 10, "Expected deleted_count=10");
+    });
+%}
+
+### 9. Validate Full 10-Slice Headerless CT Series Batch (sample_ct/*.dcm)
+POST {{base_url}}/api/v1/validate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uris": [
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687886.898476.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687887.216786.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687887.548548.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687887.856015.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687888.192302.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687888.557587.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687888.899274.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687889.211851.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687889.533618.dcm",
+    "https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687889.867282.dcm"
+  ],
+  "options": {
+    "redact_phi": true,
+    "evaluate_pixels": true
+  }
+}
+
+> {%
+    client.test("10-slice headerless CT series emits gentle preamble warnings and completes Stages 1-4", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.total_submitted === 10, "Expected total_submitted=10");
+        client.assert(response.body.succeeded_count === 10, "Expected succeeded_count=10");
+        client.assert(response.body.results[0].warnings.length >= 1, "Expected gentle Part-10 warning on headerless CT");
+        client.assert(response.body.results[0].csv_streams.pixel_csv.indexOf(",CT,") > 0, "Expected CT modality in pixel_csv");
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("ct_series_run_id", response.body.run_id);
+    }
+%}
+
+### 10. Cleanup 10-Slice CT Series Run
+DELETE {{base_url}}/api/v1/validate/{{ct_series_run_id}}
+Accept: application/json
+
+> {%
+    client.test("Cleanup CT series run deletes 10 tracked records", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.deleted_count === 10, "Expected deleted_count=10");
+    });
+%}
+
+### 11. Validate via multipart/form-data with Remote URI, Options & Caller run_id
+POST {{base_url}}/api/v1/validate
+Content-Type: multipart/form-data; boundary=GoSmartDckBoundary
+Accept: application/json
+
+--GoSmartDckBoundary
+Content-Disposition: form-data; name="uris"
+
+["{{sample_ct_uri}}"]
+--GoSmartDckBoundary
+Content-Disposition: form-data; name="redact_phi"
+
+true
+--GoSmartDckBoundary
+Content-Disposition: form-data; name="evaluate_pixels"
+
+true
+--GoSmartDckBoundary
+Content-Disposition: form-data; name="run_id"
+
+rest-integrated-multipart-ct-01
+--GoSmartDckBoundary--
+
+> {%
+    client.test("Multipart form URI submission honors caller run_id and completes analysis", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.run_id === "rest-integrated-multipart-ct-01", "Unexpected run_id");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.succeeded_count === 1, "Expected succeeded_count=1");
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("multipart_run_id", response.body.run_id);
+    }
+%}
+
+### 12. Cleanup Multipart Run
+DELETE {{base_url}}/api/v1/validate/{{multipart_run_id}}
+Accept: application/json
+
+> {%
+    client.test("Cleanup multipart run succeeds", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "PURGED", "Expected status='PURGED'");
+    });
+%}
+
+### 13. Resilient Mixed Batch (PARTIAL_FAILURE): Valid CT + 404 URI + Path Sandbox Rejection
+POST {{base_url}}/api/v1/validate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uris": [
+    "{{sample_ct_uri}}",
+    "https://gosmart.health/media/dicom/sample_ct/nonexistent-fixture-404.dcm",
+    "file:///etc/passwd"
+  ],
+  "options": {
+    "redact_phi": true,
+    "evaluate_pixels": true
+  }
+}
+
+> {%
+    client.test("Mixed batch continues past individual failures with PARTIAL_FAILURE", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "PARTIAL_FAILURE", "Expected status='PARTIAL_FAILURE'");
+        client.assert(response.body.total_submitted === 3, "Expected total_submitted=3");
+        client.assert(response.body.succeeded_count === 1, "Expected succeeded_count=1");
+        client.assert(response.body.failed_count === 2, "Expected failed_count=2");
+        client.assert(response.body.results[0].status === "COMPLETED", "Expected first item COMPLETED");
+        client.assert(response.body.results[1].status === "FAILED", "Expected second item FAILED");
+        client.assert(response.body.results[2].status === "FAILED", "Expected sandboxed local path FAILED");
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("mixed_run_id", response.body.run_id);
+    }
+%}
+
+### 14. Cleanup Mixed Batch Run
+DELETE {{base_url}}/api/v1/validate/{{mixed_run_id}}
+Accept: application/json
+
+> {%
+    client.test("Cleanup mixed batch run deletes all 3 tracked records", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.deleted_count === 3, "Expected deleted_count=3");
+    });
+%}
+
+### 15. Multipart Binary File Upload (Optional Local Fixture)
+# To run requests 15 & 16 locally, first download the sample CT into tests/rest-integrated/sample_ct.dcm:
+#   curl -L -o tests/rest-integrated/sample_ct.dcm \
+#     https://gosmart.health/media/dicom/sample_ct/1.2.392.200036.9116.2.6.1.48.1215708991.1267687887.548548.dcm
+POST {{base_url}}/api/v1/validate
+Content-Type: multipart/form-data; boundary=GoSmartDckUploadBoundary
+Accept: application/json
+
+--GoSmartDckUploadBoundary
+Content-Disposition: form-data; name="files"; filename="sample_ct.dcm"
+Content-Type: application/dicom
+
+< ./sample_ct.dcm
+--GoSmartDckUploadBoundary
+Content-Disposition: form-data; name="redact_phi"
+
+true
+--GoSmartDckUploadBoundary--
+
+> {%
+    client.test("Multipart binary DICOM upload completes 4-stage validation", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.results[0].source_kind === "MULTIPART", "Expected source_kind='MULTIPART'");
+    });
+    if (response.body && response.body.run_id) {
+        client.global.set("upload_run_id", response.body.run_id);
+    }
+%}
+
+### 16. Combined Multipart Binary File Upload + Remote URI in One Request (Optional Local Fixture)
+POST {{base_url}}/api/v1/validate
+Content-Type: multipart/form-data; boundary=GoSmartDckCombinedBoundary
+Accept: application/json
+
+--GoSmartDckCombinedBoundary
+Content-Disposition: form-data; name="files"; filename="sample_ct.dcm"
+Content-Type: application/dicom
+
+< ./sample_ct.dcm
+--GoSmartDckCombinedBoundary
+Content-Disposition: form-data; name="uris"
+
+["{{sample_cr_uri}}"]
+--GoSmartDckCombinedBoundary
+Content-Disposition: form-data; name="options"
+
+{"redact_phi": true, "evaluate_pixels": true}
+--GoSmartDckCombinedBoundary--
+
+> {%
+    client.test("Combined multipart upload + remote URI validates both items", function () {
+        client.assert(response.status === 200, "Expected HTTP 200");
+        client.assert(response.body.status === "COMPLETED", "Expected status='COMPLETED'");
+        client.assert(response.body.total_submitted === 2, "Expected total_submitted=2");
+        client.assert(response.body.succeeded_count === 2, "Expected succeeded_count=2");
+    });
+%}
+
+### 17. Negative Test: Empty JSON URIs -> 422 Unprocessable Content
+POST {{base_url}}/api/v1/validate
+Content-Type: application/json
+Accept: application/json
+
+{
+  "uris": []
+}
+
+> {%
+    client.test("Empty uris array returns 422", function () {
+        client.assert(response.status === 422, "Expected HTTP 422");
+    });
+%}
+
+### 18. Negative Test: Empty Multipart Form -> 400 Bad Request
+POST {{base_url}}/api/v1/validate
+Content-Type: multipart/form-data; boundary=GoSmartDckEmptyBoundary
+Accept: application/json
+
+--GoSmartDckEmptyBoundary
+Content-Disposition: form-data; name="redact_phi"
+
+true
+--GoSmartDckEmptyBoundary--
+
+> {%
+    client.test("Multipart form without files or uris returns 400", function () {
+        client.assert(response.status === 400, "Expected HTTP 400");
+    });
+%}
+
+### 19. Negative Test: Unsupported Content-Type -> 415 Unsupported Media Type
+POST {{base_url}}/api/v1/validate
+Content-Type: text/plain
+Accept: application/json
+
+not a valid payload
+
+> {%
+    client.test("Unsupported Content-Type returns 415", function () {
+        client.assert(response.status === 415, "Expected HTTP 415");
+    });
+%}
