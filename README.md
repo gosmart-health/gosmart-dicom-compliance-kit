@@ -40,6 +40,24 @@ uv sync --group dev --group docs
 uv run uvicorn gosmart_dck.main:app --reload
 ```
 
+### Docker (`./docker/`)
+
+Build and run locally with Docker or Docker Compose (see [Docker Support & Release Guide](./docker/README.md) for multi-arch `linux/amd64` & `linux/arm64` release instructions):
+
+```powershell
+# Windows 11 (PowerShell 7)
+./docker/release.ps1 -Load
+```
+
+```bash
+# Linux / macOS (Bash)
+./docker/release.sh --load
+```
+
+```bash
+docker compose -f docker/docker-compose.yaml up --build
+```
+
 ---
 
 ## Development & Repository Reference
