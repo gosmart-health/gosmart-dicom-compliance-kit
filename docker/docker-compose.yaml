@@ -1,0 +1,21 @@
+services:
+  gosmart-dicom-compliance-kit:
+    image: imanabu/gosmart-dicom-compliance-kit:0.1.0
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: gosmart-dicom-compliance-kit
+    restart: unless-stopped
+    ports:
+      - "${GOSMART_DCK_PORT:-8000}:8000"
+    environment:
+      UVICORN_HOST: "0.0.0.0"
+      UVICORN_PORT: "8000"
+      GOSMART_DCK_LOG_DIR: "/app/logs"
+    volumes:
+      - gosmart_dck_logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  gosmart_dck_logs:
