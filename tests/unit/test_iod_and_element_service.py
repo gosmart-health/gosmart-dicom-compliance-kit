@@ -303,13 +303,17 @@ def test_patient_name_policy_standard_and_strict() -> None:
         pn_row = next(r for r in rows if r.attribute_path == "00100010")
         return pn_row, notices
 
-    # 1. standard mode: valid PS3.5 PN passes and emits PN_EXTENDED_CHECK_SKIPPED info notice
+    # 1. standard mode: valid PS3.5 PN passes, records skip note in finding_detail, and emits info notice
     pn_row, notices = _run_pn("Doe^John", PatientNamePolicy.STANDARD)
     assert pn_row.compliance_status == ComplianceStatus.PASS
+    assert pn_row.error_codes == ()
+    assert "INFO[PN_EXTENDED_CHECK_SKIPPED]" in pn_row.finding_detail
+    assert "Doe" not in pn_row.finding_detail
     assert len(notices) == 1
     assert notices[0].code == "PN_EXTENDED_CHECK_SKIPPED"
     assert notices[0].severity == DiagnosticSeverity.INFO
     assert "Doe" not in notices[0].detail
+    assert "--patient-name-policy strict" in notices[0].help_text
     assert "GOSMART_DCK_PATIENT_NAME_POLICY=strict" in notices[0].help_text
 
     # 2. standard mode: catches PS3.5 syntax violations (>3 '=' groups, >5 '^' components, >64 chars per group)
@@ -346,6 +350,297 @@ def test_patient_name_policy_standard_and_strict() -> None:
     assert valid_notices == ()
     assert strict_valid.compliance_status == ComplianceStatus.PASS
     assert strict_valid.error_codes == ()
+    assert "PN_EXTENDED_CHECK_SKIPPED" not in strict_valid.finding_detail
+
+    # 4. per-call patient_name_policy override works independently of service default
+    ds_override = Dataset()
+    ds_override.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+    ds_override.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9051"
+    ds_override.PatientID = "PAT-PN-2"
+    ds_override.Modality = "CT"
+    ds_override.PatientName = "Yamada^Taro=山田^太郎"
+    ciod_ov, _ = iod_service.validate(ds_override, run_id="run-pn-ov")
+
+    std_svc = ElementValidatorService(mock_client, patient_name_policy=PatientNamePolicy.STANDARD)
+    ov_strict_rows, ov_strict_notices = std_svc.validate_with_notices(
+        ds_override,
+        run_id="run-pn-ov",
+        ciod=ciod_ov,
+        patient_name_policy=PatientNamePolicy.STRICT,
+    )
+    ov_strict_pn = next(r for r in ov_strict_rows if r.attribute_path == "00100010")
+    assert ov_strict_notices == ()
+    assert ov_strict_pn.compliance_status == ComplianceStatus.FAIL
+    assert "PN_MISSING_PHONETIC_GROUP" in ov_strict_pn.error_codes
+
+    strict_svc = ElementValidatorService(mock_client, patient_name_policy=PatientNamePolicy.STRICT)
+    ov_std_rows, ov_std_notices = strict_svc.validate_with_notices(
+        ds_override,
+        run_id="run-pn-ov",
+        ciod=ciod_ov,
+        patient_name_policy=PatientNamePolicy.STANDARD,
+    )
+    ov_std_pn = next(r for r in ov_std_rows if r.attribute_path == "00100010")
+    assert ov_std_pn.compliance_status == ComplianceStatus.PASS
+    assert "INFO[PN_EXTENDED_CHECK_SKIPPED]" in ov_std_pn.finding_detail
+    assert len(ov_std_notices) == 1
+    assert ov_std_notices[0].code == "PN_EXTENDED_CHECK_SKIPPED"
+
+
+def test_description_value_domains_numeric_normalization_calendar_dates_and_zero_phi() -> None:
+    """Verify PS3.3 description Enumerated/Defined extraction, numeric/hex normalization, calendar DA/DT, and PHI."""
+    sop_uid = "1.2.840.10008.5.1.4.1.1.4"
+    ciod = CiodSpecification(
+        sop_class_uid=sop_uid,
+        ciod_id="mr-image",
+        ciod_name="MR Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="patient",
+                module_name="Patient",
+                information_entity="Patient",
+                usage=resolve_module_usage("M"),
+            ),
+            ModuleUsageSpec(
+                module_id="image-pixel",
+                module_name="Image Pixel",
+                information_entity="Image",
+                usage=resolve_module_usage("M"),
+            ),
+        ),
+    )
+
+    container_elements = {
+        "patient": (
+            ElementRequirementSpec(
+                path="patient:00100030",
+                tag="00100030",
+                requirement_type="2",
+                keyword="PatientBirthDate",
+                description="Birth date of the Patient.",
+            ),
+            ElementRequirementSpec(
+                path="patient:00100040",
+                tag="00100040",
+                requirement_type="2",
+                keyword="PatientSex",
+                description="Sex of the named Patient.\nEnumerated Values:\nM\nmale\nF\nfemale\nO\nother",
+            ),
+            ElementRequirementSpec(
+                path="patient:00100200",
+                tag="00100200",
+                requirement_type="3",
+                keyword="QualityControlSubject",
+                description=(
+                    "Indicates whether or not the subject is a quality control phantom.\n"
+                    "Enumerated Values:\nYES\nNO\n"
+                    "If this Attribute is absent, then the subject may or may not be a phantom."
+                ),
+            ),
+            ElementRequirementSpec(
+                path="patient:00100022",
+                tag="00100022",
+                requirement_type="3",
+                keyword="TypeOfPatientID",
+                description=(
+                    "The type of identifier in the Patient ID (0010,0020).\n"
+                    "Defined Terms:\nTEXT\nRFID\nBARCODE\n"
+                    "Note\nThe identifier is coded as a string."
+                ),
+            ),
+            ElementRequirementSpec(
+                path="patient:001021C0",
+                tag="001021C0",
+                requirement_type="3",
+                keyword="PregnancyStatus",
+                description=(
+                    "Describes pregnancy state of Patient.\n"
+                    "Enumerated Values:\n0001\nnot pregnant\n0002\npossibly pregnant\n"
+                    "0003\ndefinitely pregnant\n0004\nunknown"
+                ),
+            ),
+            ElementRequirementSpec(
+                path="patient:0008002A",
+                tag="0008002A",
+                requirement_type="3",
+                keyword="AcquisitionDateTime",
+                description="Date and time of acquisition.",
+            ),
+        ),
+        "image-pixel": (
+            ElementRequirementSpec(
+                path="image-pixel:00280103",
+                tag="00280103",
+                requirement_type="1",
+                keyword="PixelRepresentation",
+                description=(
+                    "Data representation of the pixel samples.\n"
+                    "Enumerated Values:\n0000H\nunsigned integer.\n0001H\n2's complement"
+                ),
+            ),
+            ElementRequirementSpec(
+                path="image-pixel:00282110",
+                tag="00282110",
+                requirement_type="3",
+                keyword="LossyImageCompression",
+                description=(
+                    "Specifies whether an Image has undergone lossy compression.\n"
+                    "Enumerated Values:\n00\nImage has not been subjected to lossy compression.\n"
+                    "01\nImage has been subjected to lossy compression.\n"
+                    'Once this value has been set to "01" it shall not be reset.'
+                ),
+            ),
+            # Positional / multi-section description must be conservatively skipped (no false positives)
+            ElementRequirementSpec(
+                path="image-pixel:00080008",
+                tag="00080008",
+                requirement_type="1",
+                keyword="ImageType",
+                description=(
+                    "For Value 1:\nEnumerated Values:\nORIGINAL\nDERIVED\n"
+                    "For Value 2:\nEnumerated Values:\nPRIMARY\nSECONDARY"
+                ),
+            ),
+            # Structured dict_entry.enumerated_values must take precedence over description
+            ElementRequirementSpec(
+                path="image-pixel:00180025",
+                tag="00180025",
+                requirement_type="3",
+                keyword="AngioFlag",
+                description="Enumerated Values:\nY\nN",
+            ),
+        ),
+    }
+
+    elements = {
+        "00080008": ElementDictionaryEntry(tag="00080008", keyword="ImageType", allowed_vrs=("CS",), vm_spec="2-n"),
+        "0008002A": ElementDictionaryEntry(
+            tag="0008002A", keyword="AcquisitionDateTime", allowed_vrs=("DT",), vm_spec="1"
+        ),
+        "00100022": ElementDictionaryEntry(tag="00100022", keyword="TypeOfPatientID", allowed_vrs=("CS",), vm_spec="1"),
+        "00100030": ElementDictionaryEntry(
+            tag="00100030",
+            keyword="PatientBirthDate",
+            allowed_vrs=("DA",),
+            vm_spec="1",
+            ps315_confidentiality_basic=True,
+        ),
+        "00100040": ElementDictionaryEntry(
+            tag="00100040",
+            keyword="PatientSex",
+            allowed_vrs=("CS",),
+            vm_spec="1",
+            enumerated_values=(),
+            defined_terms=(),
+            ps315_confidentiality_basic=True,
+        ),
+        "00100200": ElementDictionaryEntry(
+            tag="00100200", keyword="QualityControlSubject", allowed_vrs=("CS",), vm_spec="1"
+        ),
+        "001021C0": ElementDictionaryEntry(tag="001021C0", keyword="PregnancyStatus", allowed_vrs=("US",), vm_spec="1"),
+        "00180025": ElementDictionaryEntry(
+            tag="00180025",
+            keyword="AngioFlag",
+            allowed_vrs=("CS",),
+            vm_spec="1",
+            enumerated_values=("ONLY_STRUCTURED",),
+        ),
+        "00280103": ElementDictionaryEntry(
+            tag="00280103", keyword="PixelRepresentation", allowed_vrs=("US",), vm_spec="1"
+        ),
+        "00282110": ElementDictionaryEntry(
+            tag="00282110", keyword="LossyImageCompression", allowed_vrs=("CS",), vm_spec="1"
+        ),
+    }
+
+    mock_client = MockDictionaryClient(
+        ciods={sop_uid: ciod},
+        container_elements=container_elements,
+        elements=elements,
+    )
+    elem_service = ElementValidatorService(mock_client)
+
+    # Case 1: Invalid PatientSex ('X'), invalid calendar dates, non-standard defined term, invalid CS '0', invalid US 9
+    ds_bad = Dataset()
+    ds_bad.SOPClassUID = sop_uid
+    ds_bad.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9200"
+    ds_bad.add(DataElement(0x00100030, "DA", "20260230"))  # Impossible calendar date (Feb 30)
+    ds_bad.add(DataElement(0x00100040, "CS", "X"))  # Outside M/F/O
+    ds_bad.add(DataElement(0x00100200, "CS", "MAYBE"))  # Outside YES/NO
+    ds_bad.add(DataElement(0x00100022, "CS", "CUSTOM_BARCODE"))  # Outside Defined Terms TEXT/RFID/BARCODE
+    ds_bad.add(DataElement(0x001021C0, "US", 9))  # Outside 0001..0004
+    ds_bad.add(DataElement(0x0008002A, "DT", "20250229120000"))  # Non-leap Feb 29 in DT
+    ds_bad.add(DataElement(0x00280103, "US", 2))  # Outside 0000H/0001H
+    ds_bad.add(DataElement(0x00282110, "CS", "0"))  # CS must match '00'/'01' literally, not integer 0
+    ds_bad.add(DataElement(0x00080008, "CS", ["ORIGINAL", "PRIMARY", "M_SE"]))  # Positional section skipped -> PASS
+    ds_bad.add(DataElement(0x00180025, "CS", "Y"))  # Structured dict_entry ('ONLY_STRUCTURED') overrides description
+
+    rows_bad = elem_service.validate(ds_bad, run_id="run-desc-bad", ciod=ciod, redact_phi=True)
+    by_path_bad = {r.attribute_path: r for r in rows_bad}
+
+    assert by_path_bad["00100040"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["00100040"].error_codes
+    assert "[REDACTED]" in by_path_bad["00100040"].finding_detail
+    assert "'X'" not in by_path_bad["00100040"].finding_detail
+    assert "['F', 'M', 'O']" in by_path_bad["00100040"].finding_detail
+
+    assert by_path_bad["00100030"].compliance_status == ComplianceStatus.FAIL
+    assert "INVALID_VR_FORMAT" in by_path_bad["00100030"].error_codes
+    assert "20260230" not in by_path_bad["00100030"].finding_detail
+    assert "[REDACTED]" in by_path_bad["00100030"].finding_detail
+
+    assert by_path_bad["00100200"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["00100200"].error_codes
+
+    assert by_path_bad["00100022"].compliance_status == ComplianceStatus.WARN
+    assert "NON_STANDARD_DEFINED_TERM" in by_path_bad["00100022"].error_codes
+
+    assert by_path_bad["001021C0"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["001021C0"].error_codes
+
+    assert by_path_bad["0008002A"].compliance_status == ComplianceStatus.FAIL
+    assert "INVALID_VR_FORMAT" in by_path_bad["0008002A"].error_codes
+
+    assert by_path_bad["00280103"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["00280103"].error_codes
+
+    assert by_path_bad["00282110"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["00282110"].error_codes
+
+    assert by_path_bad["00080008"].compliance_status == ComplianceStatus.PASS
+    assert by_path_bad["00180025"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["00180025"].error_codes
+
+    # Case 2: Valid values including leap day, hex US=0/1, zero-padded US=4, CS='00', Defined Term='TEXT'
+    ds_ok = Dataset()
+    ds_ok.SOPClassUID = sop_uid
+    ds_ok.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9201"
+    ds_ok.add(DataElement(0x00100030, "DA", "20240229"))  # Valid leap day
+    ds_ok.add(DataElement(0x00100040, "CS", "F"))
+    ds_ok.add(DataElement(0x00100200, "CS", "NO"))
+    ds_ok.add(DataElement(0x00100022, "CS", "TEXT"))
+    ds_ok.add(DataElement(0x001021C0, "US", 4))  # Matches 0004
+    ds_ok.add(DataElement(0x0008002A, "DT", "20240229123000"))
+    ds_ok.add(DataElement(0x00280103, "US", 0))  # Matches 0000H
+    ds_ok.add(DataElement(0x00282110, "CS", "00"))
+    ds_ok.add(DataElement(0x00080008, "CS", ["ORIGINAL", "PRIMARY"]))
+    ds_ok.add(DataElement(0x00180025, "CS", "ONLY_STRUCTURED"))
+
+    rows_ok = elem_service.validate(ds_ok, run_id="run-desc-ok", ciod=ciod, redact_phi=True)
+    by_path_ok = {r.attribute_path: r for r in rows_ok}
+    for tag_path in (
+        "00100030",
+        "00100040",
+        "00100200",
+        "00100022",
+        "001021C0",
+        "0008002A",
+        "00280103",
+        "00282110",
+        "00080008",
+        "00180025",
+    ):
+        assert by_path_ok[tag_path].compliance_status == ComplianceStatus.PASS, tag_path
 
 
 def test_iod_and_element_services_fail_fast_on_dictionary_error() -> None:

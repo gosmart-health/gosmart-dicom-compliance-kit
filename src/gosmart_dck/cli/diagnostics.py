@@ -648,7 +648,15 @@ def render_compiler_diagnostics_console(
 
     console.print("\n[bold]Compiler-Style Diagnostics (non-PHI):[/bold]")
     limit = len(diagnostics) if verbose else 12
-    shown = diagnostics[:limit]
+    if verbose or len(diagnostics) <= limit:
+        shown = list(diagnostics)
+        omitted = 0
+    else:
+        non_info = [d for d in diagnostics if d.severity != DiagnosticSeverity.INFO]
+        info_diags = [d for d in diagnostics if d.severity == DiagnosticSeverity.INFO]
+        non_info_shown = non_info[:limit]
+        shown = [*non_info_shown, *info_diags]
+        omitted = len(non_info) - len(non_info_shown)
 
     for diag in shown:
         style = _SEVERITY_CONSOLE_STYLE[diag.severity]
@@ -663,10 +671,9 @@ def render_compiler_diagnostics_console(
         if diag.help_text:
             console.print(f"   [green]= help:[/green] {escape(diag.help_text)}")
 
-    if len(diagnostics) > limit:
-        remaining = len(diagnostics) - limit
+    if omitted > 0:
         console.print(
-            f"[dim]... and {remaining} more diagnostics omitted from console "
+            f"[dim]... and {omitted} more diagnostics omitted from console "
             "(re-run with --verbose or inspect log).[/dim]"
         )
 
