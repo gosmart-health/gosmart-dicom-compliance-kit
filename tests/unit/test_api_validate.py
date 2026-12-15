@@ -312,3 +312,52 @@ def test_post_validate_returns_503_when_dictionary_service_unavailable() -> None
         )
         assert resp.status_code == 503
         assert "GoSmart Dictionary Service is required" in resp.json()["detail"]
+
+
+def test_post_validate_patient_name_policy_per_request_override(tmp_path: Path) -> None:
+    import io
+
+    import pydicom
+
+    from gosmart_dck.core.config import PatientNamePolicy
+
+    base_bytes = build_synthetic_part10_bytes(sop_instance_uid="1.2.3.906")
+    ds = pydicom.dcmread(io.BytesIO(base_bytes))
+    ds.PatientName = "Doe^Jane"
+    buf = io.BytesIO()
+    pydicom.dcmwrite(buf, ds, enforce_file_format=True)
+    part10_bytes = buf.getvalue()
+
+    local_file = tmp_path / "pn_slice.dcm"
+    local_file.write_bytes(part10_bytes)
+
+    settings = _make_settings(
+        ALLOWED_INPUT_DIRS=(str(tmp_path),),
+        PATIENT_NAME_POLICY=PatientNamePolicy.STANDARD,
+    )
+    app = create_app(settings=settings, dictionary_client=_make_ct_mock_dictionary())
+
+    with TestClient(app) as client:
+        # 1. Multipart form override: strict catches missing Ideographic/Phonetic groups even when default is standard
+        strict_resp = client.post(
+            "/api/v1/validate",
+            files=[("files", ("pn_slice.dcm", part10_bytes, "application/dicom"))],
+            data={"patient_name_policy": "strict"},
+        )
+        assert strict_resp.status_code == 200
+        strict_elem_csv = strict_resp.json()["results"][0]["csv_streams"]["element_csv"]
+        assert "PN_MISSING_IDEOGRAPHIC_GROUP" in strict_elem_csv
+        assert "PN_MISSING_PHONETIC_GROUP" in strict_elem_csv
+
+        # 2. JSON options override: standard disables strict checks and records skip note in element_csv
+        std_resp = client.post(
+            "/api/v1/validate",
+            json={
+                "uris": [local_file.resolve().as_uri()],
+                "options": {"patient_name_policy": "standard"},
+            },
+        )
+        assert std_resp.status_code == 200
+        std_elem_csv = std_resp.json()["results"][0]["csv_streams"]["element_csv"]
+        assert "PN_MISSING_PHONETIC_GROUP" not in std_elem_csv
+        assert "INFO[PN_EXTENDED_CHECK_SKIPPED]" in std_elem_csv

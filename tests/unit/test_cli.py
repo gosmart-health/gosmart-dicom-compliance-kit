@@ -581,12 +581,13 @@ def test_cli_argument_validation_and_help_flags(tmp_path: Path) -> None:
     runner = CliRunner()
 
     # --help shows --input-folder and --output-folder (no camelCase options)
-    help_res = runner.invoke(app, ["--help"])
+    help_res = runner.invoke(app, ["--help"], env={"COLUMNS": "160"})
     assert help_res.exit_code == 0
     plain_help = _strip_ansi(help_res.output)
     assert "--input-folder" in plain_help
     assert "--output-folder" in plain_help
     assert "--diagnostic-log" in plain_help
+    assert "--patient-name-policy" in plain_help
     assert "--inputFolder" not in plain_help
     assert "--outputFolder" not in plain_help
 
@@ -958,3 +959,85 @@ def test_cli_unmapped_element_diagnostics_show_module_retirement_and_keep_phi_re
     assert by_path["00400003"][header_idx["display_value"]] == "[REDACTED]"
     assert "Scheduled Procedure Step" in by_path["00400003"][header_idx["finding_detail"]]
     assert "143025" not in by_path["00400003"][header_idx["finding_detail"]]
+
+
+def test_cli_patient_name_policy_flag_csv_visibility_and_non_verbose_info_notice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydicom.dataelem import DataElement
+
+    sop_uid = "1.2.840.113619.2.55.3.600.1"
+    dcm_path = _write_synthetic_ct(
+        tmp_path / "pn_many_warns.dcm",
+        sop_instance_uid=sop_uid,
+        patient_name="Yamada^Taro",
+    )
+    # Add UTF-8 charset + Ideographic-only PatientName and >12 out-of-IOD tags so non-verbose hits 12-item truncation
+    ds = pydicom.dcmread(dcm_path)
+    ds.SpecificCharacterSet = "ISO_IR 192"
+    ds.PatientName = "Yamada^Taro=山田^太郎"
+    extra_tags = [
+        (0x00080021, "DA", "20260101"),
+        (0x00080022, "DA", "20260101"),
+        (0x00080023, "DA", "20260101"),
+        (0x00080031, "TM", "120000"),
+        (0x00080032, "TM", "120000"),
+        (0x00080033, "TM", "120000"),
+        (0x00080070, "LO", "GoSmart"),
+        (0x00080080, "LO", "TestClinic"),
+        (0x00081030, "LO", "StudyDesc"),
+        (0x0008103E, "LO", "SeriesDesc"),
+        (0x00081090, "LO", "ModelX"),
+        (0x00180015, "CS", "ABDOMEN"),
+        (0x00180050, "DS", "5.0"),
+        (0x00181020, "LO", "SW1"),
+    ]
+    for tag_int, vr, val in extra_tags:
+        ds.add(DataElement(tag_int, vr, val))
+    ds.save_as(dcm_path)
+
+    mock_client = _make_mock_ct_client()
+    real_cls = ComplianceValidator
+
+    def _mock_validator_factory(*, settings: Settings | None = None) -> ComplianceValidator:
+        return real_cls(dictionary_client=mock_client, settings=settings)
+
+    monkeypatch.setattr("gosmart_dck.cli.commands.ComplianceValidator", _mock_validator_factory)
+    runner = CliRunner()
+
+    # 1. Even with env set to 'standard', CLI '--patient-name-policy strict' enforces full PN checks
+    monkeypatch.setenv("GOSMART_DCK_PATIENT_NAME_POLICY", "standard")
+    out_strict = tmp_path / "out_strict"
+    res_strict = runner.invoke(app, [str(dcm_path), "-o", str(out_strict), "--patient-name-policy", "strict"])
+    assert res_strict.exit_code == 1
+    strict_csv = out_strict / f"{sop_uid}.error.element.csv"
+    assert strict_csv.is_file()
+    with strict_csv.open("r", encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    idx = {name: i for i, name in enumerate(rows[0])}
+    pn_strict = next(r for r in rows[1:] if r[idx["attribute_path"]] == "00100010")
+    assert pn_strict[idx["compliance_status"]] == "FAIL"
+    assert "PN_MISSING_PHONETIC_GROUP" in pn_strict[idx["error_codes"]]
+    assert "Yamada" not in pn_strict[idx["finding_detail"]]
+
+    # 2. Even with env set to 'strict', CLI '--patient-name-policy standard' disables extended PN checks,
+    #    records INFO[PN_EXTENDED_CHECK_SKIPPED] in element.csv, and keeps info notice visible in non-verbose console!
+    monkeypatch.setenv("GOSMART_DCK_PATIENT_NAME_POLICY", "strict")
+    out_std = tmp_path / "out_std"
+    res_std = runner.invoke(app, [str(dcm_path), "-o", str(out_std), "--patient-name-policy", "standard"])
+    assert res_std.exit_code == 0
+    plain_console = _strip_ansi(res_std.output)
+    assert "info[PN_EXTENDED_CHECK_SKIPPED]" in plain_console
+    assert "more diagnostics omitted from console" in plain_console
+
+    std_csv = out_std / f"{sop_uid}.warn.element.csv"
+    assert std_csv.is_file()
+    with std_csv.open("r", encoding="utf-8", newline="") as handle:
+        rows_std = list(csv.reader(handle))
+    idx_std = {name: i for i, name in enumerate(rows_std[0])}
+    pn_std = next(r for r in rows_std[1:] if r[idx_std["attribute_path"]] == "00100010")
+    assert pn_std[idx_std["compliance_status"]] == "PASS"
+    assert pn_std[idx_std["error_codes"]] == ""
+    assert "INFO[PN_EXTENDED_CHECK_SKIPPED]" in pn_std[idx_std["finding_detail"]]
+    assert "Yamada" not in pn_std[idx_std["finding_detail"]]

@@ -1,9 +1,11 @@
 """Stage 3: Recursive DICOM Data Element, VR/VM/Length, CID, and Private Tag validation service."""
 
+import datetime
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Final
 
@@ -82,6 +84,8 @@ _VR_MAX_COMPONENT_LENGTH: Final[dict[str, int]] = {
 
 _BULK_BINARY_VRS: Final[frozenset[str]] = frozenset({"OB", "OD", "OF", "OL", "OV", "OW", "UN"})
 _SINGLE_VALUED_TEXT_VRS: Final[frozenset[str]] = frozenset({"LT", "ST", "UT", "UR"})
+_INTEGER_VRS: Final[frozenset[str]] = frozenset({"IS", "SL", "SS", "SV", "UL", "US", "UV"})
+_CODE_DOMAIN_VRS: Final[frozenset[str]] = frozenset({"CS", "SH", "LO"})
 
 _REGEX_DA: Final[re.Pattern[str]] = re.compile(r"^\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
 _REGEX_TM: Final[re.Pattern[str]] = re.compile(r"^(?:[01]\d|2[0-3])(?:[0-5]\d(?:[0-5]\d(?:\.\d{1,6})?)?)?$")
@@ -96,6 +100,132 @@ _REGEX_CS: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9_ ]+$")
 _REGEX_UI: Final[re.Pattern[str]] = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
 _REGEX_VM_RANGE: Final[re.Pattern[str]] = re.compile(r"^(\d+)(?:-(\d+)?(n)?)?$", re.IGNORECASE)
 _SQ_INDEX_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\[\d+\]$")
+_REGEX_HEX_INT_TOKEN: Final[re.Pattern[str]] = re.compile(r"^[0-9A-F]{2,8}H$")
+_REGEX_DEC_INT_TOKEN: Final[re.Pattern[str]] = re.compile(r"^[+-]?\d+$")
+_REGEX_DESC_CS_TOKEN: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9_]+(?: [A-Z0-9_]+)*$")
+_REGEX_POSITIONAL_PRELUDE: Final[re.Pattern[str]] = re.compile(r"(?:\b(?:for\s+)?value\s+\d+\b|:\s*$)", re.IGNORECASE)
+_DESC_PROSE_TERMINATORS: Final[tuple[str, ...]] = (
+    "note",
+    "required if",
+    "if this attribute",
+    "once this value",
+    "shall ",
+    "see section",
+    "when this attribute",
+    "this attribute",
+    "enumerated values:",
+    "defined terms:",
+)
+_PN_SKIPPED_DETAIL: Final[str] = (
+    "INFO[PN_EXTENDED_CHECK_SKIPPED]: Extended PatientName full-name/ideographic/phonetic check skipped "
+    "(policy=standard; use --patient-name-policy strict or GOSMART_DCK_PATIENT_NAME_POLICY=strict to enforce)."
+)
+
+
+def _is_valid_calendar_date(yyyymmdd: str) -> bool:
+    """Return True iff an 8-digit YYYYMMDD string represents a real Gregorian calendar date."""
+    if len(yyyymmdd) != 8 or not yyyymmdd.isdigit():
+        return False
+    try:
+        datetime.date(int(yyyymmdd[0:4]), int(yyyymmdd[4:6]), int(yyyymmdd[6:8]))
+    except ValueError:
+        return False
+    return True
+
+
+def _normalize_domain_value(raw: str, vr: str) -> str:
+    """Normalize a domain token or element value for membership comparison (handles hex/padded ints for numeric VRs)."""
+    cleaned = raw.strip()
+    if vr in _INTEGER_VRS:
+        upper = cleaned.upper()
+        if _REGEX_HEX_INT_TOKEN.match(upper):
+            return str(int(upper[:-1], 16))
+        if _REGEX_DEC_INT_TOKEN.match(cleaned):
+            return str(int(cleaned))
+    return cleaned
+
+
+def _is_domain_token_line(line: str, vr: str) -> bool:
+    """Return True if a PS3.3 description line is an unambiguous Enumerated Value / Defined Term token."""
+    if not line:
+        return False
+    lower = line.lower()
+    if lower in ("note", "notes") or lower.startswith("note:"):
+        return False
+    if vr in _INTEGER_VRS:
+        return bool(_REGEX_HEX_INT_TOKEN.match(line.upper()) or _REGEX_DEC_INT_TOKEN.match(line))
+    if vr in _CODE_DOMAIN_VRS:
+        max_len = 16 if vr in ("CS", "SH") else 32
+        return len(line) <= max_len and bool(_REGEX_DESC_CS_TOKEN.match(line))
+    return False
+
+
+def _is_domain_terminator_line(line: str) -> bool:
+    """Return True if a PS3.3 description line begins trailing prose after an Enumerated Values / Defined Terms list."""
+    lower = line.lower()
+    if lower in ("note", "notes"):
+        return True
+    return any(lower.startswith(prefix) for prefix in _DESC_PROSE_TERMINATORS)
+
+
+@lru_cache(maxsize=512)
+def _parse_description_value_domain(
+    description: str | None,
+    vr: str,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Conservatively extract inline PS3.3 (enumerated_values, defined_terms) from ElementRequirementSpec.description.
+
+    Skips positional multi-value sections (e.g., 'For Value 1:') and multi-branch duplicate headers to avoid
+    false positives.
+    """
+    if not description or (vr not in _CODE_DOMAIN_VRS and vr not in _INTEGER_VRS):
+        return (), ()
+
+    lines = [raw.strip() for raw in description.splitlines()]
+    enum_headers: list[int] = []
+    dt_headers: list[int] = []
+    for idx, line in enumerate(lines):
+        lower = line.lower()
+        if lower == "enumerated values:":
+            enum_headers.append(idx)
+        elif lower == "defined terms:":
+            dt_headers.append(idx)
+
+    def _extract_single_section(header_indices: list[int]) -> tuple[str, ...]:
+        if len(header_indices) != 1:
+            return ()
+        header_idx = header_indices[0]
+        # Skip if immediately preceded by a positional or conditional qualifier line (e.g., 'For Value 1:')
+        for prev_idx in range(header_idx - 1, -1, -1):
+            prev_line = lines[prev_idx]
+            if not prev_line:
+                continue
+            if _REGEX_POSITIONAL_PRELUDE.search(prev_line):
+                return ()
+            break
+
+        tokens: list[str] = []
+        seen: set[str] = set()
+        non_token_streak = 0
+        for line in lines[header_idx + 1 :]:
+            if not line:
+                continue
+            if _is_domain_terminator_line(line):
+                break
+            if _is_domain_token_line(line, vr):
+                non_token_streak = 0
+                if line not in seen:
+                    seen.add(line)
+                    tokens.append(line)
+            else:
+                non_token_streak += 1
+                # A single prose description line after a token is normal (e.g., 'M' / 'male');
+                # two consecutive non-token lines (or prose before any token) ends the value list.
+                if not tokens or non_token_streak >= 2:
+                    break
+        return tuple(tokens)
+
+    return _extract_single_section(enum_headers), _extract_single_section(dt_headers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -472,6 +602,7 @@ class ElementValidatorService:
         run_id: str,
         ciod: CiodSpecification | None,
         redact_phi: bool = True,
+        patient_name_policy: PatientNamePolicy | None = None,
     ) -> tuple[ElementAssessment, ...]:
         """Validate all expected and actual Data Elements using canonical colon-delimited attribute paths."""
         assessments, _ = self.validate_with_notices(
@@ -479,6 +610,7 @@ class ElementValidatorService:
             run_id=run_id,
             ciod=ciod,
             redact_phi=redact_phi,
+            patient_name_policy=patient_name_policy,
         )
         return assessments
 
@@ -489,8 +621,10 @@ class ElementValidatorService:
         run_id: str,
         ciod: CiodSpecification | None,
         redact_phi: bool = True,
+        patient_name_policy: PatientNamePolicy | None = None,
     ) -> tuple[tuple[ElementAssessment, ...], tuple[DiagnosticNotice, ...]]:
         """Validate all Data Elements and return both ElementAssessments and zero-PHI DiagnosticNotices."""
+        effective_pn_policy = self._patient_name_policy if patient_name_policy is None else patient_name_policy
         instance_uid = str(getattr(dataset, "SOPInstanceUID", "") or "").strip() or "unknown"
         active_redactor = PhiRedactor(enabled=redact_phi, extra_tags=self._phi_redactor.extra_tags)
         dict_cache: dict[str, ElementDictionaryEntry | None] = {}
@@ -525,6 +659,7 @@ class ElementValidatorService:
                 dict_cache=dict_cache,
                 cid_cache=cid_cache,
                 matched_concrete_paths=matched_concrete_paths,
+                patient_name_policy=effective_pn_policy,
             )
             assessments.extend(rule_rows)
 
@@ -543,14 +678,20 @@ class ElementValidatorService:
             cid_cache=cid_cache,
             matched_concrete_paths=matched_concrete_paths,
             out_rows=assessments,
+            patient_name_policy=effective_pn_policy,
         )
 
         assessments.sort(key=lambda r: (r.attribute_path, r.tag, r.module_or_macro))
-        notices = self._build_info_notices(assessments)
+        notices = self._build_info_notices(assessments, patient_name_policy=effective_pn_policy)
         return tuple(assessments), notices
 
-    def _build_info_notices(self, assessments: Sequence[ElementAssessment]) -> tuple[DiagnosticNotice, ...]:
-        if self._patient_name_policy != PatientNamePolicy.STANDARD:
+    def _build_info_notices(
+        self,
+        assessments: Sequence[ElementAssessment],
+        *,
+        patient_name_policy: PatientNamePolicy,
+    ) -> tuple[DiagnosticNotice, ...]:
+        if patient_name_policy != PatientNamePolicy.STANDARD:
             return ()
         has_non_empty_patient_name = any(
             row.present
@@ -573,8 +714,8 @@ class ElementValidatorService:
                     "(policy=standard; PS3.5 syntax only)."
                 ),
                 help_text=(
-                    "Set GOSMART_DCK_PATIENT_NAME_POLICY=strict to enforce Family^Given and "
-                    "Ideographic/Phonetic component groups."
+                    "Pass --patient-name-policy strict or set GOSMART_DCK_PATIENT_NAME_POLICY=strict "
+                    "to enforce Family^Given and Ideographic/Phonetic component groups."
                 ),
             ),
         )
@@ -718,6 +859,7 @@ class ElementValidatorService:
         dict_cache: dict[str, ElementDictionaryEntry | None],
         cid_cache: dict[str, ContextGroupSpecification | None],
         matched_concrete_paths: set[str],
+        patient_name_policy: PatientNamePolicy,
     ) -> list[ElementAssessment]:
         parent_contexts = self._resolve_parent_datasets(root_dataset, rule.segments[:-1])
         if not parent_contexts:
@@ -829,6 +971,7 @@ class ElementValidatorService:
                         encodings=encodings,
                         dict_cache=dict_cache,
                         cid_cache=cid_cache,
+                        patient_name_policy=patient_name_policy,
                     )
                 )
 
@@ -850,6 +993,7 @@ class ElementValidatorService:
         cid_cache: dict[str, ContextGroupSpecification | None],
         matched_concrete_paths: set[str],
         out_rows: list[ElementAssessment],
+        patient_name_policy: PatientNamePolicy,
     ) -> None:
         has_ciod = ciod is not None
         for elem in _iter_elements(current_ds):
@@ -883,6 +1027,7 @@ class ElementValidatorService:
                         cid_cache=cid_cache,
                         ciod=ciod,
                         inactive_index=inactive_index,
+                        patient_name_policy=patient_name_policy,
                     )
                 )
 
@@ -903,6 +1048,7 @@ class ElementValidatorService:
                             cid_cache=cid_cache,
                             matched_concrete_paths=matched_concrete_paths,
                             out_rows=out_rows,
+                            patient_name_policy=patient_name_policy,
                         )
 
     def _assess_present_element(
@@ -924,7 +1070,9 @@ class ElementValidatorService:
         cid_cache: dict[str, ContextGroupSpecification | None],
         ciod: CiodSpecification | None = None,
         inactive_index: _InactiveRuleIndex | None = None,
+        patient_name_policy: PatientNamePolicy | None = None,
     ) -> ElementAssessment:
+        effective_pn_policy = self._patient_name_policy if patient_name_policy is None else patient_name_policy
         elem_hex = f"{elem.tag:08X}"
         is_private = elem.tag.is_private
         dict_entry = None if is_private else self._lookup_dict_entry(elem_hex, dict_cache)
@@ -932,6 +1080,11 @@ class ElementValidatorService:
         actual_vr = (elem.VR or "").strip().upper()
         actual_vm = 0 if elem.is_empty else int(elem.VM)
         byte_len = self._estimate_value_byte_length(elem)
+        redact_detail_values = redactor.should_redact(
+            tag=elem_hex,
+            vr=actual_vr,
+            ps315_confidentiality_basic=_is_ps315_phi_entry(dict_entry),
+        )
 
         error_codes: list[str] = []
         details: list[str] = []
@@ -1023,14 +1176,20 @@ class ElementValidatorService:
                 tag_hex=elem_hex,
                 vr=vr_for_checks,
                 encodings=encodings,
+                redact_detail_values=redact_detail_values,
+                patient_name_policy=effective_pn_policy,
+                details=details,
                 flag=flag,
             )
 
-            if dict_entry is not None:
+            if dict_entry is not None or spec is not None:
                 self._validate_domains_and_cid(
                     elem=elem,
+                    vr=vr_for_checks,
+                    spec=spec,
                     dict_entry=dict_entry,
                     cid_cache=cid_cache,
+                    redact_detail_values=redact_detail_values,
                     flag=flag,
                 )
 
@@ -1079,6 +1238,9 @@ class ElementValidatorService:
         tag_hex: str,
         vr: str,
         encodings: tuple[str, ...],
+        redact_detail_values: bool,
+        patient_name_policy: PatientNamePolicy,
+        details: list[str],
         flag: Any,
     ) -> None:
         if not vr or vr == "SQ" or vr in _BULK_BINARY_VRS:
@@ -1086,6 +1248,10 @@ class ElementValidatorService:
 
         components = self._extract_components(elem, vr)
         max_len = None if vr == "PN" else _VR_MAX_COMPONENT_LENGTH.get(vr)
+        pn_skip_recorded = False
+
+        def _safe_val(val: str) -> str:
+            return "[REDACTED]" if redact_detail_values else f"'{val}'"
 
         for comp in components:
             if isinstance(comp, bytes):
@@ -1125,30 +1291,49 @@ class ElementValidatorService:
                 self._validate_pn_value(
                     comp_str,
                     is_patient_name_tag=(tag_hex == "00100010"),
+                    patient_name_policy=patient_name_policy,
                     flag=flag,
                 )
-            elif vr == "DA" and not _REGEX_DA.match(stripped):
-                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DA (Date) format '{stripped}'.")
+                if tag_hex == "00100010" and patient_name_policy == PatientNamePolicy.STANDARD and not pn_skip_recorded:
+                    details.append(_PN_SKIPPED_DETAIL)
+                    pn_skip_recorded = True
+            elif vr == "DA" and (not _REGEX_DA.match(stripped) or not _is_valid_calendar_date(stripped)):
+                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DA (Date) format {_safe_val(stripped)}.")
             elif vr == "TM" and not _REGEX_TM.match(stripped):
-                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid TM (Time) format '{stripped}'.")
-            elif vr == "DT" and not _REGEX_DT.match(stripped):
-                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DT (DateTime) format '{stripped}'.")
+                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid TM (Time) format {_safe_val(stripped)}.")
+            elif vr == "DT" and (
+                not _REGEX_DT.match(stripped)
+                or (len(stripped) >= 8 and stripped[:8].isdigit() and not _is_valid_calendar_date(stripped[:8]))
+            ):
+                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DT (DateTime) format {_safe_val(stripped)}.")
             elif vr == "AS" and not _REGEX_AS.match(stripped):
-                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid AS (Age String) format '{stripped}'.")
+                flag(
+                    ComplianceStatus.FAIL,
+                    "INVALID_VR_FORMAT",
+                    f"Invalid AS (Age String) format {_safe_val(stripped)}.",
+                )
             elif vr == "IS":
                 if not _REGEX_IS.match(stripped):
-                    flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid IS (Integer String) '{stripped}'.")
+                    flag(
+                        ComplianceStatus.FAIL,
+                        "INVALID_VR_FORMAT",
+                        f"Invalid IS (Integer String) {_safe_val(stripped)}.",
+                    )
                 else:
                     int_val = int(stripped)
                     if int_val < -(2**31) or int_val > (2**31 - 1):
                         flag(ComplianceStatus.FAIL, "IS_OUT_OF_RANGE", "IS value exceeds 32-bit signed integer bounds.")
             elif vr == "DS" and not _REGEX_DS.match(stripped):
-                flag(ComplianceStatus.FAIL, "INVALID_VR_FORMAT", f"Invalid DS (Decimal String) '{stripped}'.")
+                flag(
+                    ComplianceStatus.FAIL,
+                    "INVALID_VR_FORMAT",
+                    f"Invalid DS (Decimal String) {_safe_val(stripped)}.",
+                )
             elif vr == "CS" and not _REGEX_CS.match(comp_str.rstrip(" ")):
                 flag(
                     ComplianceStatus.FAIL,
                     "INVALID_VR_FORMAT",
-                    f"Invalid CS (Code String) characters in '{stripped}'.",
+                    f"Invalid CS (Code String) characters in {_safe_val(stripped)}.",
                 )
             elif vr == "UI":
                 clean_ui = comp_str.rstrip("\x00")
@@ -1157,7 +1342,11 @@ class ElementValidatorService:
                     or not _REGEX_UI.match(clean_ui)
                     or any(len(part) > 1 and part.startswith("0") for part in clean_ui.split("."))
                 ):
-                    flag(ComplianceStatus.FAIL, "INVALID_UID_FORMAT", f"Invalid UI (UID) format '{clean_ui}'.")
+                    flag(
+                        ComplianceStatus.FAIL,
+                        "INVALID_UID_FORMAT",
+                        f"Invalid UI (UID) format {_safe_val(clean_ui)}.",
+                    )
             elif vr == "UR" and (" " in stripped or "://" not in stripped and not stripped.startswith("urn:")):
                 flag(ComplianceStatus.WARN, "SUSPECT_UR_FORMAT", "UR value does not appear to be a valid URI/URL.")
 
@@ -1166,6 +1355,7 @@ class ElementValidatorService:
         raw_value: str,
         *,
         is_patient_name_tag: bool,
+        patient_name_policy: PatientNamePolicy,
         flag: Any,
     ) -> None:
         groups = raw_value.split("=")
@@ -1191,7 +1381,7 @@ class ElementValidatorService:
                     f"PN component group #{idx + 1} has {len(components)} '^' components (PS3.5 maximum is 5).",
                 )
 
-        if self._patient_name_policy == PatientNamePolicy.STRICT and is_patient_name_tag:
+        if patient_name_policy == PatientNamePolicy.STRICT and is_patient_name_tag:
             g0_parts = groups[0].split("^") if groups else []
             family = g0_parts[0].strip() if len(g0_parts) >= 1 else ""
             given = g0_parts[1].strip() if len(g0_parts) >= 2 else ""
@@ -1222,32 +1412,44 @@ class ElementValidatorService:
         self,
         *,
         elem: DataElement,
-        dict_entry: ElementDictionaryEntry,
+        vr: str,
+        spec: ElementRequirementSpec | None,
+        dict_entry: ElementDictionaryEntry | None,
         cid_cache: dict[str, ContextGroupSpecification | None],
+        redact_detail_values: bool,
         flag: Any,
     ) -> None:
         if elem.VR != "SQ":
-            str_vals = [str(c).strip() for c in self._extract_components(elem, elem.VR) if str(c).strip()]
-            if dict_entry.enumerated_values:
-                allowed_enum = {v.strip() for v in dict_entry.enumerated_values}
+            enum_values: tuple[str, ...] = tuple(dict_entry.enumerated_values) if dict_entry is not None else ()
+            defined_terms: tuple[str, ...] = tuple(dict_entry.defined_terms) if dict_entry is not None else ()
+            if not enum_values and not defined_terms and spec is not None and spec.description:
+                enum_values, defined_terms = _parse_description_value_domain(spec.description, vr)
+
+            str_vals = [str(c).strip() for c in self._extract_components(elem, vr) if str(c).strip()]
+            if enum_values:
+                allowed_display = sorted({v.strip() for v in enum_values if v.strip()})
+                allowed_norm = {_normalize_domain_value(v, vr) for v in enum_values if v.strip()}
                 for val in str_vals:
-                    if val not in allowed_enum:
+                    if _normalize_domain_value(val, vr) not in allowed_norm:
+                        val_label = "[REDACTED]" if redact_detail_values else f"'{val}'"
                         flag(
                             ComplianceStatus.FAIL,
                             "ENUMERATED_VALUE_VIOLATION",
-                            f"Value '{val}' is not in normative Enumerated Values {sorted(allowed_enum)}.",
+                            f"Value {val_label} is not in normative Enumerated Values {allowed_display}.",
                         )
-            elif dict_entry.defined_terms:
-                allowed_dt = {v.strip() for v in dict_entry.defined_terms}
+            elif defined_terms:
+                allowed_display = sorted({v.strip() for v in defined_terms if v.strip()})
+                allowed_norm = {_normalize_domain_value(v, vr) for v in defined_terms if v.strip()}
                 for val in str_vals:
-                    if val not in allowed_dt:
+                    if _normalize_domain_value(val, vr) not in allowed_norm:
+                        val_label = "[REDACTED]" if redact_detail_values else f"'{val}'"
                         flag(
                             ComplianceStatus.WARN,
                             "NON_STANDARD_DEFINED_TERM",
-                            f"Value '{val}' is outside standard Defined Terms {sorted(allowed_dt)}.",
+                            f"Value {val_label} is outside standard Defined Terms {allowed_display}.",
                         )
 
-        if dict_entry.cid and elem.VR == "SQ" and isinstance(elem.value, DicomSequence):
+        if dict_entry is not None and dict_entry.cid and elem.VR == "SQ" and isinstance(elem.value, DicomSequence):
             cid_spec = self._lookup_cid(dict_entry.cid, cid_cache)
             if cid_spec is not None and cid_spec.concepts:
                 for item in elem.value:
