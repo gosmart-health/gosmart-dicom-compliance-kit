@@ -17,14 +17,18 @@ logs/
 *.log
 
 # Non-runtime directories
+demo-scripts/
 docker/
 docs/
 notebooks/
+reports/
 skills/
 tests/
+tmp/
 
 # Local helper scripts & docs
 *.sh
 *.http
 AGENTS.md
 ChangeLog.md
+ImplementationPlan.md

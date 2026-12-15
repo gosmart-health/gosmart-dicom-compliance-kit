@@ -1,6 +1,6 @@
 services:
   gosmart-dicom-compliance-kit:
-    image: imanabu/gosmart-dicom-compliance-kit:0.1.0
+    image: imanabu/gosmart-dicom-compliance-kit:0.2.0
     build:
       context: ..
       dockerfile: docker/Dockerfile

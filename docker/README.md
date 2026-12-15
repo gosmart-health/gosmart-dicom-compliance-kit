@@ -25,7 +25,7 @@ Target Docker Hub repository:
 ### 2. Run with Docker
 
 ```bash
-docker run --rm -p 8000:8000 imanabu/gosmart-dicom-compliance-kit:0.1.0
+docker run --rm -p 8000:8000 imanabu/gosmart-dicom-compliance-kit:0.2.0
 ```
 
 Or using Docker Compose from the repository root:
@@ -73,18 +73,18 @@ Log in interactively (`docker login`) or set `DOCKERHUB_USERNAME` and `DOCKERHUB
 ```powershell
 # PowerShell 7 (Windows 11)
 ./docker/release.ps1 -Push -Latest
-./docker/release.ps1 -Push -Tag 0.1.0 -Latest
+./docker/release.ps1 -Push -Tag 0.2.0 -Latest
 ```
 
 ```bash
 # Bash (Linux / macOS)
 ./docker/release.sh --push --latest
-./docker/release.sh --push --tag 0.1.0 --latest
+./docker/release.sh --push --tag 0.2.0 --latest
 ```
 
 ## CI/CD Integration
 
-The GitHub Actions workflow [`.github/workflows/docker-release.yml`](../.github/workflows/docker-release.yml) calls `./docker/release.sh`:
-- **Pull requests to `main`**: Runs multi-arch (`linux/amd64,linux/arm64`) **build-only** validation (does not push).
-- **Pushes to `main` / `v*` tags**: Runs build-only by default (no auto-push). To enable automatic Docker Hub publishing, configure repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` and set repository variable `DOCKERHUB_AUTO_RELEASE=true`.
+The GitHub Actions workflow [`.github/workflows/docker-release.yml`](../.github/workflows/docker-release.yml) calls `./docker/release.sh --platform linux/amd64`:
+- **Pull requests to `main`**: Runs `linux/amd64` **build-only** validation (does not push).
+- **Pushes to `main` / `v*` tags**: Runs `linux/amd64` build-only by default (no auto-push). To enable automatic Docker Hub publishing, configure repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` and set repository variable `DOCKERHUB_AUTO_RELEASE=true`.
 - **Manual trigger (`workflow_dispatch`)**: Allows triggering a build or `--push` directly from the GitHub Actions UI.

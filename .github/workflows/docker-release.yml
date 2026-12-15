@@ -33,27 +33,25 @@ concurrency:
 
 jobs:
   docker:
-    name: Docker Multi-Arch Build (amd64 & arm64)
+    name: Docker Build (linux/amd64)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU (arm64 emulation)
-        uses: docker/setup-qemu-action@v3
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Build (and optionally release) Docker image
         env:
+          DOCKER_PLATFORMS: linux/amd64
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           chmod +x ./docker/release.sh
 
-          ARGS=()
+          ARGS=(--platform linux/amd64)
 
           # Do not auto-push: only push when explicitly requested via workflow_dispatch
           # or when DOCKERHUB_AUTO_RELEASE == 'true' on main / v* tag pushes.
