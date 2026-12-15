@@ -80,6 +80,7 @@ Key CLI options:
 | `--redact-phi` / `--no-redact-phi` | `GOSMART_DCK_REDACT_PHI` (`true`) | Mask PS3.15 PHI values as `[REDACTED]` in `element.csv` output |
 | `--evaluate-pixels` / `--no-evaluate-pixels` | `--evaluate-pixels` | Run Stage 4 pixel decoding and `ImageQualityGate` checks |
 | `--dictionary-url` | `GOSMART_DCK_DICTIONARY_BASE_URL` | Override the GoSmart Dictionary Service base URL (required active service) |
+| `--patient-name-policy` | `GOSMART_DCK_PATIENT_NAME_POLICY` (`standard`) | Override `(0010,0010)` `PatientName` validation policy (`standard` PS3.5 syntax only + `info[PN_EXTENDED_CHECK_SKIPPED]` in console/log/`element.csv`, or `strict` requiring `Family^Given`, Ideographic, and Phonetic groups) |
 | `-v`, `--verbose` | `false` | Show all console compiler diagnostics (untruncated) and expanded per-file findings |
 | `--version` | — | Show `gosmart-dck` version and exit |
 
@@ -116,7 +117,7 @@ Key `GOSMART_DCK_*` ingest, dictionary, validation & ephemeral storage environme
 | :--- | :--- | :--- |
 | `GOSMART_DCK_DICTIONARY_BASE_URL` | `https://ds.gosmart.health` | Required active GoSmart Dictionary Service REST base URL |
 | `GOSMART_DCK_DICTIONARY_API_KEY` | *(unset)* | Optional outbound API key (`gs_dict_*`) or Bearer token (`SecretStr`) |
-| `GOSMART_DCK_PATIENT_NAME_POLICY` | `standard` | `(0010,0010)` policy: `standard` (PS3.5 syntax only + `info[PN_EXTENDED_CHECK_SKIPPED]`) or `strict` (requires `Family^Given`, Ideographic & Phonetic groups) |
+| `GOSMART_DCK_PATIENT_NAME_POLICY` | `standard` | `(0010,0010)` policy: `standard` (PS3.5 syntax only + `info[PN_EXTENDED_CHECK_SKIPPED]` in console/log/`element.csv`) or `strict` (requires `Family^Given`, Ideographic & Phonetic groups); overridable per CLI run via `--patient-name-policy` and per `/api/v1/validate` request via `patient_name_policy` |
 | `GOSMART_DCK_REDACT_PHI` | `true` | Mask PS3.15 PHI values as `[REDACTED]` in `element.csv` |
 | `GOSMART_DCK_ALLOWED_INPUT_DIRS` | `.` | Allowlisted local directory roots for local paths and `file://` URIs |
 | `GOSMART_DCK_ALLOW_REMOTE_URIS` | `true` | Allow `http://` and `https://` remote DICOM URI downloads |

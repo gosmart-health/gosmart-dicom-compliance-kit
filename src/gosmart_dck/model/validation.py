@@ -4,8 +4,9 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from gosmart_dck.core.config import PatientNamePolicy
 from gosmart_dck.model.pixel import FrameAssessment, QualityGateSummary
 
 
@@ -120,6 +121,15 @@ class ValidationOptions(BaseModel):
     evaluate_pixels: bool = True
     recursive: bool = True
     run_id: str | None = None
+    patient_name_policy: PatientNamePolicy | None = None
+
+    @field_validator("patient_name_policy", mode="before")
+    @classmethod
+    def _normalize_patient_name_policy(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or None
+        return value
 
 
 class Part10Finding(BaseModel):

@@ -135,6 +135,17 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
     elm04a_std = std_val.validate_file(by_id["ELM-04a"], ValidationOptions(run_id="live-e04a-std"))
     assert any(n.code == "PN_EXTENDED_CHECK_SKIPPED" for n in elm04a_std.info_notices)
     assert "PN_MISSING_FULL_NAME" not in _elem_codes(elm04a_std)
+    assert any(
+        r.attribute_path == "00100010" and "INFO[PN_EXTENDED_CHECK_SKIPPED]" in r.finding_detail
+        for r in elm04a_std.element_assessments
+    )
+
+    # Per-call ValidationOptions override enforces strict checks even on a standard-configured validator
+    elm04c_override = std_val.validate_file(
+        by_id["ELM-04c"],
+        ValidationOptions(run_id="live-e04c-ov", patient_name_policy=PatientNamePolicy.STRICT),
+    )
+    assert "PN_MISSING_PHONETIC_GROUP" in _elem_codes(elm04c_override)
 
     elm04a_strict = strict_val.validate_file(by_id["ELM-04a"], ValidationOptions(run_id="live-e04a-str"))
     assert {"PN_MISSING_FULL_NAME", "PN_MISSING_IDEOGRAPHIC_GROUP", "PN_MISSING_PHONETIC_GROUP"}.issubset(
@@ -206,6 +217,13 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
     assert "MAX_LENGTH_EXCEEDED" in _elem_codes(
         std_val.validate_file(by_id["ELM-06"], ValidationOptions(run_id="live-elm06"))
     )
+    elm07 = std_val.validate_file(by_id["ELM-07"], ValidationOptions(run_id="live-elm07"))
+    elm07_sex = next(r for r in elm07.element_assessments if r.attribute_path == "00100040")
+    assert elm07_sex.compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in elm07_sex.error_codes
+    assert "[REDACTED]" in elm07_sex.finding_detail
+    assert "'X'" not in elm07_sex.finding_detail
+    assert "ENUMERATED_VALUE_VIOLATION" in (elm07.csv_streams.element_csv or "")
     assert "VM_MISMATCH" in _elem_codes(std_val.validate_file(by_id["ELM-08"], ValidationOptions(run_id="live-elm08")))
     assert "PRIVATE_TAG_UNRESERVED" in _elem_codes(
         std_val.validate_file(by_id["ELM-09"], ValidationOptions(run_id="live-elm09"))

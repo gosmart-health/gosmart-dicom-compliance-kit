@@ -435,7 +435,9 @@ def generate_mr_failure_corpus(
         expected_stage="Stage 3 (Element)",
         expected_codes=("PN_MISSING_FULL_NAME", "PN_MISSING_IDEOGRAPHIC_GROUP", "PN_MISSING_PHONETIC_GROUP"),
         expected_live_notes=(
-            "Under policy=standard, emits info[PN_EXTENDED_CHECK_SKIPPED]; under policy=strict, emits all 3 PN errors."
+            "Under policy=standard, records INFO[PN_EXTENDED_CHECK_SKIPPED] in element.csv and emits "
+            "info[PN_EXTENDED_CHECK_SKIPPED]; under --patient-name-policy strict (or "
+            "GOSMART_DCK_PATIENT_NAME_POLICY=strict), emits all 3 PN errors."
         ),
     )
 
@@ -453,7 +455,9 @@ def generate_mr_failure_corpus(
         expected_stage="Stage 3 (Element)",
         expected_codes=("PN_MISSING_IDEOGRAPHIC_GROUP", "PN_MISSING_PHONETIC_GROUP"),
         expected_live_notes=(
-            "Under policy=standard, emits info[PN_EXTENDED_CHECK_SKIPPED]; under policy=strict, fails missing groups."
+            "Under policy=standard, records INFO[PN_EXTENDED_CHECK_SKIPPED] in element.csv and emits "
+            "info[PN_EXTENDED_CHECK_SKIPPED]; under --patient-name-policy strict (or "
+            "GOSMART_DCK_PATIENT_NAME_POLICY=strict), fails missing groups."
         ),
     )
 
@@ -472,7 +476,9 @@ def generate_mr_failure_corpus(
         expected_stage="Stage 3 (Element)",
         expected_codes=("PN_MISSING_PHONETIC_GROUP",),
         expected_live_notes=(
-            "Under policy=standard, emits info[PN_EXTENDED_CHECK_SKIPPED]; under policy=strict, fails phonetic group."
+            "Under policy=standard, records INFO[PN_EXTENDED_CHECK_SKIPPED] in element.csv and emits "
+            "info[PN_EXTENDED_CHECK_SKIPPED]; under --patient-name-policy strict (or "
+            "GOSMART_DCK_PATIENT_NAME_POLICY=strict), fails phonetic group."
         ),
     )
 
@@ -738,8 +744,8 @@ def generate_mr_failure_corpus(
         expected_stage="Stage 3 (Element)",
         expected_codes=("ENUMERATED_VALUE_VIOLATION",),
         expected_live_notes=(
-            "Live ds.gosmart.health currently returns empty enumerated_values on PatientSex; "
-            "offline dictionary with populated enumerated_values triggers ENUMERATED_VALUE_VIOLATION."
+            "Live ds.gosmart.health provides PatientSex Enumerated Values ['M', 'F', 'O'] in the Patient module "
+            "ElementRequirementSpec.description; triggers ENUMERATED_VALUE_VIOLATION (FAIL) in element.csv and logs."
         ),
     )
 

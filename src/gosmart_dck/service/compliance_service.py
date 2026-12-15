@@ -433,6 +433,7 @@ class ComplianceValidator:
             run_id=run_id,
             ciod=ciod,
             redact_phi=options.redact_phi,
+            patient_name_policy=options.patient_name_policy,
         )
         frame_rows = (
             self._pixel_decoder.decode_and_evaluate(dataset, self._pixel_gate) if options.evaluate_pixels else ()

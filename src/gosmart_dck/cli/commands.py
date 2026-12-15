@@ -15,7 +15,7 @@ from gosmart_dck.cli.diagnostics import (
     write_diagnostic_log_file,
 )
 from gosmart_dck.cli.formatter import render_diagnosis_summary, render_empty_folder_notice
-from gosmart_dck.core.config import Settings, get_settings
+from gosmart_dck.core.config import PatientNamePolicy, Settings, get_settings
 from gosmart_dck.core.exceptions import DictionaryServiceError
 from gosmart_dck.model.validation import (
     FileValidationResult,
@@ -57,6 +57,7 @@ def execute_cli_validation(
     redact_phi: bool | None = None,
     evaluate_pixels: bool = True,
     dictionary_url: str | None = None,
+    patient_name_policy: PatientNamePolicy | None = None,
     verbose: bool = False,
     settings: Settings | None = None,
     validator: ComplianceValidator | None = None,
@@ -118,8 +119,13 @@ def execute_cli_validation(
     _quiet_cli_loggers(verbose=verbose)
 
     cfg = settings or get_settings()
+    cfg_updates: dict[str, object] = {}
     if dictionary_url is not None:
-        cfg = cfg.model_copy(update={"DICTIONARY_BASE_URL": dictionary_url.strip()})
+        cfg_updates["DICTIONARY_BASE_URL"] = dictionary_url.strip()
+    if patient_name_policy is not None:
+        cfg_updates["PATIENT_NAME_POLICY"] = patient_name_policy
+    if cfg_updates:
+        cfg = cfg.model_copy(update=cfg_updates)
 
     effective_redact_phi = cfg.REDACT_PHI if redact_phi is None else redact_phi
     options = ValidationOptions(
@@ -127,6 +133,7 @@ def execute_cli_validation(
         write_csv_reports=False,
         evaluate_pixels=evaluate_pixels,
         recursive=recursive,
+        patient_name_policy=cfg.PATIENT_NAME_POLICY,
     )
 
     active_validator = validator or ComplianceValidator(settings=cfg)
@@ -277,6 +284,18 @@ def run(
             help="Override GoSmart Dictionary Service base URL (defaults to GOSMART_DCK_DICTIONARY_BASE_URL).",
         ),
     ] = None,
+    patient_name_policy: Annotated[
+        PatientNamePolicy | None,
+        typer.Option(
+            "--patient-name-policy",
+            case_sensitive=False,
+            help=(
+                "Override PatientName (0010,0010) validation policy: 'standard' (PS3.5 syntax only) "
+                "or 'strict' (requires Family^Given, Ideographic, and Phonetic groups; "
+                "defaults to GOSMART_DCK_PATIENT_NAME_POLICY)."
+            ),
+        ),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -306,6 +325,7 @@ def run(
         redact_phi=redact_phi,
         evaluate_pixels=evaluate_pixels,
         dictionary_url=dictionary_url,
+        patient_name_policy=patient_name_policy,
         verbose=verbose,
     )
     if exit_code != 0:

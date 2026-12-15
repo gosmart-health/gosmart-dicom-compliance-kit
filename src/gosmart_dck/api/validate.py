@@ -70,6 +70,14 @@ _VALIDATE_OPENAPI_EXTRA: dict[str, Any] = {
                             "default": True,
                             "description": "Enable Stage 4 pixel decoding and ImageQualityGate inspection.",
                         },
+                        "patient_name_policy": {
+                            "type": "string",
+                            "enum": ["standard", "strict"],
+                            "description": (
+                                "Optional PatientName (0010,0010) validation policy override "
+                                "('standard' or 'strict'; defaults to GOSMART_DCK_PATIENT_NAME_POLICY)."
+                            ),
+                        },
                         "run_id": {
                             "type": "string",
                             "description": "Optional caller-supplied correlation run_id.",
@@ -153,6 +161,9 @@ def _extract_form_options(form: FormData, settings: Settings) -> ValidationOptio
         base_payload["redact_phi"] = _parse_bool_flag(form.get("redact_phi"), settings.REDACT_PHI)
     if "evaluate_pixels" in form:
         base_payload["evaluate_pixels"] = _parse_bool_flag(form.get("evaluate_pixels"), True)
+    raw_pn_policy = form.get("patient_name_policy")
+    if isinstance(raw_pn_policy, str) and raw_pn_policy.strip():
+        base_payload["patient_name_policy"] = raw_pn_policy.strip().lower()
     raw_run_id = form.get("run_id")
     if isinstance(raw_run_id, str) and raw_run_id.strip():
         base_payload["run_id"] = raw_run_id.strip()
