@@ -83,6 +83,7 @@ _VR_MAX_COMPONENT_LENGTH: Final[dict[str, int]] = {
 }
 
 _BULK_BINARY_VRS: Final[frozenset[str]] = frozenset({"OB", "OD", "OF", "OL", "OV", "OW", "UN"})
+_NUMERIC_BINARY_VRS: Final[frozenset[str]] = frozenset({"AT", "FD", "FL", "SL", "SS", "SV", "UL", "US", "UV"})
 _SINGLE_VALUED_TEXT_VRS: Final[frozenset[str]] = frozenset({"LT", "ST", "UT", "UR"})
 _INTEGER_VRS: Final[frozenset[str]] = frozenset({"IS", "SL", "SS", "SV", "UL", "US", "UV"})
 _CODE_DOMAIN_VRS: Final[frozenset[str]] = frozenset({"CS", "SH", "LO"})
@@ -1134,8 +1135,9 @@ class ElementValidatorService:
                 unmapped_detail,
             )
 
-        # 2. Type 1 / Type 1C non-empty value check (REQ-FUN-005)
-        if elem.is_empty:
+        # 2. Type 1 / Type 1C non-empty value check & Type 2 / 2C zero-length clarity (REQ-FUN-005)
+        effectively_empty = self._is_effectively_empty(elem, actual_vr)
+        if effectively_empty:
             if req_type == RequirementType.TYPE_1 or (
                 req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.MET
             ):
@@ -1146,10 +1148,14 @@ class ElementValidatorService:
                 )
             elif req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.CONDITIONAL_UNVERIFIED:
                 flag(
-                    ComplianceStatus.CONDITIONAL_UNVERIFIED,
+                    ComplianceStatus.WARN,
                     "CONDITIONAL_TYPE_1C_EMPTY",
                     "Type 1C attribute is present with zero length under an unverified prose condition.",
                 )
+            elif elem.is_empty and req_type == RequirementType.TYPE_2:
+                details.append("Present with zero-length value (permitted for Type 2).")
+            elif elem.is_empty and req_type == RequirementType.TYPE_2C and cond_eval == ConditionEval.MET:
+                details.append("Present with zero-length value (permitted for Type 2C when condition is MET).")
 
         # 3. Normative VR check with polymorphic resolution (REQ-FUN-006)
         allowed_vrs = self._resolve_allowed_vrs(elem_hex, dict_entry, root_dataset)
@@ -1420,17 +1426,18 @@ class ElementValidatorService:
         flag: Any,
     ) -> None:
         if elem.VR != "SQ":
+            effective_vr = (vr or elem.VR or "").strip().upper()
             enum_values: tuple[str, ...] = tuple(dict_entry.enumerated_values) if dict_entry is not None else ()
             defined_terms: tuple[str, ...] = tuple(dict_entry.defined_terms) if dict_entry is not None else ()
             if not enum_values and not defined_terms and spec is not None and spec.description:
-                enum_values, defined_terms = _parse_description_value_domain(spec.description, vr)
+                enum_values, defined_terms = _parse_description_value_domain(spec.description, effective_vr)
 
-            str_vals = [str(c).strip() for c in self._extract_components(elem, vr) if str(c).strip()]
+            str_vals = [str(c).strip() for c in self._extract_components(elem, effective_vr) if str(c).strip()]
             if enum_values:
                 allowed_display = sorted({v.strip() for v in enum_values if v.strip()})
-                allowed_norm = {_normalize_domain_value(v, vr) for v in enum_values if v.strip()}
+                allowed_norm = {_normalize_domain_value(v, effective_vr) for v in enum_values if v.strip()}
                 for val in str_vals:
-                    if _normalize_domain_value(val, vr) not in allowed_norm:
+                    if _normalize_domain_value(val, effective_vr) not in allowed_norm:
                         val_label = "[REDACTED]" if redact_detail_values else f"'{val}'"
                         flag(
                             ComplianceStatus.FAIL,
@@ -1439,9 +1446,9 @@ class ElementValidatorService:
                         )
             elif defined_terms:
                 allowed_display = sorted({v.strip() for v in defined_terms if v.strip()})
-                allowed_norm = {_normalize_domain_value(v, vr) for v in defined_terms if v.strip()}
+                allowed_norm = {_normalize_domain_value(v, effective_vr) for v in defined_terms if v.strip()}
                 for val in str_vals:
-                    if _normalize_domain_value(val, vr) not in allowed_norm:
+                    if _normalize_domain_value(val, effective_vr) not in allowed_norm:
                         val_label = "[REDACTED]" if redact_detail_values else f"'{val}'"
                         flag(
                             ComplianceStatus.WARN,
@@ -1653,6 +1660,24 @@ class ElementValidatorService:
         if high_str:
             return low <= actual_vm <= int(high_str)
         return actual_vm >= low
+
+    @staticmethod
+    def _is_effectively_empty(elem: DataElement, vr: str) -> bool:
+        """Return True if an element is empty or contains only whitespace/null-padding string components."""
+        if elem.is_empty:
+            return True
+        if vr == "SQ" or vr in _BULK_BINARY_VRS or vr in _NUMERIC_BINARY_VRS:
+            return False
+        components = ElementValidatorService._extract_components(elem, vr)
+        if not components:
+            return True
+        for comp in components:
+            if isinstance(comp, bytes):
+                if comp.strip(b" \x00"):
+                    return False
+            elif str(comp).strip(" \x00"):
+                return False
+        return True
 
     @staticmethod
     def _extract_components(elem: DataElement, vr: str) -> list[Any]:

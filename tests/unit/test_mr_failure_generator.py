@@ -120,7 +120,13 @@ def _build_offline_mr_dictionary() -> MockDictionaryClient:
                 module_name="Contrast/Bolus",
                 information_entity="Image",
                 usage=resolve_module_usage("C"),
-                structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00180010"),
+                conditional_statement="Required if contrast media was used in this image",
+            ),
+            ModuleUsageSpec(
+                module_id="voi-lut",
+                module_name="VOI LUT",
+                information_entity="Image",
+                usage=resolve_module_usage("U"),
             ),
             ModuleUsageSpec(
                 module_id="general-image",
@@ -280,9 +286,49 @@ def _build_offline_mr_dictionary() -> MockDictionaryClient:
             ElementRequirementSpec(
                 path="contrast-bolus:00181040",
                 tag="00181040",
-                requirement_type="2C",
+                requirement_type="3",
                 keyword="ContrastBolusRoute",
-                structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00180010"),
+            ),
+        ),
+        "voi-lut": (
+            ElementRequirementSpec(
+                path="voi-lut:00281050",
+                tag="00281050",
+                requirement_type="1C",
+                keyword="WindowCenter",
+                structured_condition=ConditionExpr(
+                    operator=ConditionOperator.NOT,
+                    children=(ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00283010"),),
+                ),
+            ),
+            ElementRequirementSpec(
+                path="voi-lut:00281051",
+                tag="00281051",
+                requirement_type="1C",
+                keyword="WindowWidth",
+                structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00281050"),
+            ),
+            ElementRequirementSpec(
+                path="voi-lut:00283010",
+                tag="00283010",
+                requirement_type="1C",
+                keyword="VOILUTSequence",
+                structured_condition=ConditionExpr(
+                    operator=ConditionOperator.NOT,
+                    children=(ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00281050"),),
+                ),
+            ),
+            ElementRequirementSpec(
+                path="voi-lut:00283010:00283002",
+                tag="00283002",
+                requirement_type="1",
+                keyword="LUTDescriptor",
+            ),
+            ElementRequirementSpec(
+                path="voi-lut:00283010:00283006",
+                tag="00283006",
+                requirement_type="1",
+                keyword="LUTData",
             ),
         ),
         "general-image": (
@@ -292,12 +338,10 @@ def _build_offline_mr_dictionary() -> MockDictionaryClient:
             ElementRequirementSpec(
                 path="general-image:00080023",
                 tag="00080023",
-                requirement_type="1C",
+                requirement_type="2C",
                 keyword="ContentDate",
-                structured_condition=ConditionExpr(
-                    operator=ConditionOperator.TAG_EQUALS,
-                    tag="00080008",
-                    value="DERIVED",
+                conditional_statement=(
+                    "Required if image is part of a Series in which the images are temporally related."
                 ),
             ),
         ),
@@ -337,6 +381,17 @@ def _build_offline_mr_dictionary() -> MockDictionaryClient:
             ElementRequirementSpec(path="mr-image:00080008", tag="00080008", requirement_type="1", keyword="ImageType"),
             ElementRequirementSpec(
                 path="mr-image:00180020", tag="00180020", requirement_type="1", keyword="ScanningSequence"
+            ),
+            ElementRequirementSpec(
+                path="mr-image:00180082",
+                tag="00180082",
+                requirement_type="2C",
+                keyword="InversionTime",
+                structured_condition=ConditionExpr(
+                    operator=ConditionOperator.TAG_EQUALS,
+                    tag="00180020",
+                    value="IR",
+                ),
             ),
             ElementRequirementSpec(
                 path="mr-image:00181620", tag="00181620", requirement_type="3", keyword="VerticesOfThePolygonalShutter"
@@ -398,13 +453,27 @@ def _build_offline_mr_dictionary() -> MockDictionaryClient:
             enumerated_values=("F", "M", "O"),
         ),
         "00101010": ElementDictionaryEntry(tag="00101010", keyword="PatientAge", allowed_vrs=("AS",), vm_spec="1"),
+        "00180010": ElementDictionaryEntry(
+            tag="00180010", keyword="ContrastBolusAgent", allowed_vrs=("LO",), vm_spec="1"
+        ),
         "00180020": ElementDictionaryEntry(
             tag="00180020", keyword="ScanningSequence", allowed_vrs=("CS",), vm_spec="1-n"
         ),
         "00180060": ElementDictionaryEntry(tag="00180060", keyword="KVP", allowed_vrs=("DS",), vm_spec="1"),
+        "00180082": ElementDictionaryEntry(tag="00180082", keyword="InversionTime", allowed_vrs=("DS",), vm_spec="1"),
+        "00181040": ElementDictionaryEntry(
+            tag="00181040", keyword="ContrastBolusRoute", allowed_vrs=("LO",), vm_spec="1"
+        ),
         "00181620": ElementDictionaryEntry(
             tag="00181620", keyword="VerticesOfThePolygonalShutter", allowed_vrs=("IS",), vm_spec="2-2n"
         ),
+        "00281050": ElementDictionaryEntry(tag="00281050", keyword="WindowCenter", allowed_vrs=("DS",), vm_spec="1-n"),
+        "00281051": ElementDictionaryEntry(tag="00281051", keyword="WindowWidth", allowed_vrs=("DS",), vm_spec="1-n"),
+        "00283002": ElementDictionaryEntry(
+            tag="00283002", keyword="LUTDescriptor", allowed_vrs=("US", "SS"), vm_spec="3"
+        ),
+        "00283006": ElementDictionaryEntry(tag="00283006", keyword="LUTData", allowed_vrs=("US", "OW"), vm_spec="1-n"),
+        "00283010": ElementDictionaryEntry(tag="00283010", keyword="VOILUTSequence", allowed_vrs=("SQ",), vm_spec="1"),
         "0020000D": ElementDictionaryEntry(
             tag="0020000D", keyword="StudyInstanceUID", allowed_vrs=("UI",), vm_spec="1"
         ),
@@ -503,7 +572,11 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
     assert "EMPTY_TYPE_1_VALUE" in _all_element_codes(mod03)
 
     mod04 = std_validator.validate_file(by_id["MOD-04"], ValidationOptions(run_id="mod04"))
-    assert "MISSING_TYPE_2C" in _all_element_codes(mod04)
+    assert any(
+        r.container_name == "Contrast/Bolus" and r.compliance_status == ComplianceStatus.FAIL
+        for r in mod04.iod_assessments
+    )
+    assert {"MISSING_TYPE_2C", "MISSING_TYPE_2"}.issubset(_all_element_codes(mod04))
 
     mod05a = std_validator.validate_file(by_id["MOD-05a"], ValidationOptions(run_id="mod05a"))
     assert "MISSING_TYPE_1C" in _all_element_codes(mod05a)
@@ -518,10 +591,10 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
     assert "MISSING_TYPE_2" in _all_element_codes(mod06a)
 
     mod06b = std_validator.validate_file(by_id["MOD-06b"], ValidationOptions(run_id="mod06b"))
-    assert not any(
-        r.attribute_path == "00080020" and r.compliance_status == ComplianceStatus.FAIL
-        for r in mod06b.element_assessments
-    )
+    mod06b_sd = next(r for r in mod06b.element_assessments if r.attribute_path == "00080020")
+    assert mod06b_sd.compliance_status == ComplianceStatus.PASS
+    assert mod06b_sd.error_codes == ()
+    assert mod06b_sd.finding_detail == "Present with zero-length value (permitted for Type 2)."
 
     # Core: ELM-01..04d
     assert "VR_MISMATCH" in _all_element_codes(

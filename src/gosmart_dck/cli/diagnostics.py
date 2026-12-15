@@ -52,6 +52,10 @@ _ELEMENT_HELP_BY_CODE: dict[str, str] = {
     "EMPTY_TYPE_1_VALUE": (
         "Provide a valid non-empty value; Type 1 / active Type 1C elements must not have zero length."
     ),
+    "CONDITIONAL_TYPE_1C_EMPTY": (
+        "Type 1C attributes cannot be zero-length when their condition is met; populate a valid value or omit the "
+        "element if the condition does not apply."
+    ),
     "VR_MISMATCH": (
         "Encode the element using one of the normative DICOM PS3.6 VRs expected for this tag and dataset context."
     ),

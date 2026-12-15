@@ -935,3 +935,248 @@ def test_unmapped_standard_element_classification_causes_and_immutability() -> N
     assert r_unknown_tag.unmapped_context.cause == UnmappedElementCause.UNKNOWN_STANDARD_TAG
     assert r_unknown_tag.unmapped_context.attribute_retired is None
     assert r_unknown_tag.module_or_macro == "Unmapped (not in CT Image)"
+
+
+def test_partially_populated_prose_conditional_module_fails_stage2_and_stage3() -> None:
+    """Conditional (C) prose module present in dataset but missing required Type 2 fails Stage 2 & Stage 3."""
+    mr_sop = "1.2.840.10008.5.1.4.1.1.4"
+    ciod = CiodSpecification(
+        sop_class_uid=mr_sop,
+        ciod_id="mr-image",
+        ciod_name="MR Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="contrast-bolus",
+                module_name="Contrast/Bolus",
+                information_entity="Image",
+                usage=resolve_module_usage("C"),
+                conditional_statement="Required if contrast media was used in this image",
+            ),
+        ),
+    )
+    mock_client = MockDictionaryClient(
+        ciods={mr_sop: ciod},
+        container_elements={
+            "contrast-bolus": (
+                ElementRequirementSpec(
+                    path="contrast-bolus:00180010",
+                    tag="00180010",
+                    requirement_type="2",
+                    keyword="ContrastBolusAgent",
+                ),
+                ElementRequirementSpec(
+                    path="contrast-bolus:00181040",
+                    tag="00181040",
+                    requirement_type="3",
+                    keyword="ContrastBolusRoute",
+                ),
+            ),
+        },
+        elements={
+            "00180010": ElementDictionaryEntry(
+                tag="00180010", keyword="ContrastBolusAgent", allowed_vrs=("LO",), vm_spec="1"
+            ),
+            "00181040": ElementDictionaryEntry(
+                tag="00181040", keyword="ContrastBolusRoute", allowed_vrs=("LO",), vm_spec="1"
+            ),
+        },
+    )
+
+    # Populated ContrastBolusRoute without Type 2 ContrastBolusAgent -> FAIL in Stage 2 and Stage 3
+    ds_partial = Dataset()
+    ds_partial.SOPClassUID = mr_sop
+    ds_partial.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9201"
+    ds_partial.ContrastBolusRoute = "IV"
+
+    iod_svc = IodValidatorService(mock_client)
+    resolved_ciod, iod_rows = iod_svc.validate(ds_partial, run_id="run-cond-partial")
+    assert resolved_ciod is not None
+    assert len(iod_rows) == 1
+    assert iod_rows[0].container_name == "Contrast/Bolus"
+    assert iod_rows[0].present is True
+    assert iod_rows[0].compliance_status == ComplianceStatus.FAIL
+    assert "missing 1 required Type 1/2" in iod_rows[0].finding_detail
+
+    elem_svc = ElementValidatorService(mock_client)
+    elem_rows = elem_svc.validate(ds_partial, run_id="run-cond-partial", ciod=resolved_ciod)
+    by_path = {r.attribute_path: r for r in elem_rows}
+    assert by_path["00180010"].compliance_status == ComplianceStatus.FAIL
+    assert by_path["00180010"].error_codes == ("MISSING_TYPE_2",)
+
+    # Unpopulated Contrast/Bolus module keeps CONDITIONAL_UNVERIFIED (MANUAL_REVIEW)
+    ds_absent = Dataset()
+    ds_absent.SOPClassUID = mr_sop
+    ds_absent.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9202"
+    _, iod_rows_absent = iod_svc.validate(ds_absent, run_id="run-cond-absent")
+    assert iod_rows_absent[0].present is False
+    assert iod_rows_absent[0].compliance_status == ComplianceStatus.CONDITIONAL_UNVERIFIED
+
+
+def test_whitespace_type1_empty_prose_type1c_and_zero_length_type2_2c_details() -> None:
+    """Verify whitespace Type 1/1C FAIL, prose empty Type 1C WARN, and Type 2/2C zero-length PASS notes."""
+    mr_sop = "1.2.840.10008.5.1.4.1.1.4"
+    ciod = CiodSpecification(
+        sop_class_uid=mr_sop,
+        ciod_id="mr-image",
+        ciod_name="MR Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="test-mod",
+                module_name="Test Module",
+                information_entity="Image",
+                usage=resolve_module_usage("M"),
+            ),
+        ),
+    )
+    mock_client = MockDictionaryClient(
+        ciods={mr_sop: ciod},
+        container_elements={
+            "test-mod": (
+                ElementRequirementSpec(
+                    path="test-mod:00180020", tag="00180020", requirement_type="1", keyword="ScanningSequence"
+                ),
+                ElementRequirementSpec(
+                    path="test-mod:00281050", tag="00281050", requirement_type="3", keyword="WindowCenter"
+                ),
+                ElementRequirementSpec(
+                    path="test-mod:00281051",
+                    tag="00281051",
+                    requirement_type="1C",
+                    keyword="WindowWidth",
+                    structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00281050"),
+                ),
+                ElementRequirementSpec(
+                    path="test-mod:00080005",
+                    tag="00080005",
+                    requirement_type="1C",
+                    keyword="SpecificCharacterSet",
+                    conditional_statement="Required if an expanded or replacement character set is used.",
+                ),
+                ElementRequirementSpec(
+                    path="test-mod:00080020", tag="00080020", requirement_type="2", keyword="StudyDate"
+                ),
+                ElementRequirementSpec(
+                    path="test-mod:00180082",
+                    tag="00180082",
+                    requirement_type="2C",
+                    keyword="InversionTime",
+                    structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00281050"),
+                ),
+            ),
+        },
+        elements={
+            "00180020": ElementDictionaryEntry(
+                tag="00180020", keyword="ScanningSequence", allowed_vrs=("CS",), vm_spec="1-n"
+            ),
+            "00281050": ElementDictionaryEntry(
+                tag="00281050", keyword="WindowCenter", allowed_vrs=("DS",), vm_spec="1-n"
+            ),
+            "00281051": ElementDictionaryEntry(
+                tag="00281051", keyword="WindowWidth", allowed_vrs=("DS",), vm_spec="1-n"
+            ),
+            "00080005": ElementDictionaryEntry(
+                tag="00080005", keyword="SpecificCharacterSet", allowed_vrs=("CS",), vm_spec="1-n"
+            ),
+            "00080020": ElementDictionaryEntry(tag="00080020", keyword="StudyDate", allowed_vrs=("DA",), vm_spec="1"),
+            "00180082": ElementDictionaryEntry(
+                tag="00180082", keyword="InversionTime", allowed_vrs=("DS",), vm_spec="1"
+            ),
+        },
+    )
+
+    ds = Dataset()
+    ds.SOPClassUID = mr_sop
+    ds.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9203"
+    ds[0x00180020] = DataElement(0x00180020, "CS", "   ")  # Whitespace-only Type 1
+    ds[0x00281050] = DataElement(0x00281050, "DS", "1070")
+    ds[0x00281051] = DataElement(0x00281051, "DS", "   ")  # Whitespace-only active Type 1C
+    ds[0x00080005] = DataElement(0x00080005, "CS", "")  # Empty prose Type 1C -> WARN
+    ds[0x00080020] = DataElement(0x00080020, "DA", "")  # Empty Type 2 -> PASS with note
+    ds[0x00180082] = DataElement(0x00180082, "DS", "")  # Empty active Type 2C -> PASS with note
+
+    elem_svc = ElementValidatorService(mock_client)
+    rows = elem_svc.validate(ds, run_id="run-empty-rules", ciod=ciod)
+    by_path = {r.attribute_path: r for r in rows}
+
+    assert by_path["00180020"].compliance_status == ComplianceStatus.FAIL
+    assert "EMPTY_TYPE_1_VALUE" in by_path["00180020"].error_codes
+
+    assert by_path["00281051"].compliance_status == ComplianceStatus.FAIL
+    assert "EMPTY_TYPE_1_VALUE" in by_path["00281051"].error_codes
+
+    assert by_path["00080005"].compliance_status == ComplianceStatus.WARN
+    assert by_path["00080005"].error_codes == ("CONDITIONAL_TYPE_1C_EMPTY",)
+
+    assert by_path["00080020"].compliance_status == ComplianceStatus.PASS
+    assert by_path["00080020"].error_codes == ()
+    assert by_path["00080020"].finding_detail == "Present with zero-length value (permitted for Type 2)."
+
+    assert by_path["00180082"].compliance_status == ComplianceStatus.PASS
+    assert by_path["00180082"].error_codes == ()
+    assert (
+        by_path["00180082"].finding_detail
+        == "Present with zero-length value (permitted for Type 2C when condition is MET)."
+    )
+
+
+def test_integer_vr_enumerated_values_normalize_zero_padded_and_hex_tokens() -> None:
+    """Integer VRs (US/SS/IS) match PS3.3 zero-padded ('0004') and hex ('0000H') Enumerated Values."""
+    mr_sop = "1.2.840.10008.5.1.4.1.1.4"
+    ciod = CiodSpecification(
+        sop_class_uid=mr_sop,
+        ciod_id="mr-image",
+        ciod_name="MR Image",
+        modules=(
+            ModuleUsageSpec(
+                module_id="patient-study",
+                module_name="Patient Study",
+                information_entity="Study",
+                usage=resolve_module_usage("U"),
+            ),
+        ),
+    )
+    mock_client = MockDictionaryClient(
+        ciods={mr_sop: ciod},
+        container_elements={
+            "patient-study": (
+                ElementRequirementSpec(
+                    path="patient-study:001021C0", tag="001021C0", requirement_type="3", keyword="PregnancyStatus"
+                ),
+                ElementRequirementSpec(
+                    path="patient-study:00280103", tag="00280103", requirement_type="3", keyword="PixelRepresentation"
+                ),
+            ),
+        },
+        elements={
+            "001021C0": ElementDictionaryEntry(
+                tag="001021C0",
+                keyword="PregnancyStatus",
+                allowed_vrs=("US",),
+                vm_spec="1",
+                enumerated_values=("0001", "0002", "0003", "0004"),
+            ),
+            "00280103": ElementDictionaryEntry(
+                tag="00280103",
+                keyword="PixelRepresentation",
+                allowed_vrs=("US",),
+                vm_spec="1",
+                enumerated_values=("0000H", "0001H"),
+            ),
+        },
+    )
+    ds = Dataset()
+    ds.SOPClassUID = mr_sop
+    ds.SOPInstanceUID = "1.2.826.0.1.3680043.8.498.9204"
+    ds[0x001021C0] = DataElement(0x001021C0, "US", 4)
+    ds[0x00280103] = DataElement(0x00280103, "US", 0)
+
+    rows = ElementValidatorService(mock_client).validate(ds, run_id="run-int-enum", ciod=ciod)
+    by_path = {r.attribute_path: r for r in rows}
+    assert by_path["001021C0"].compliance_status == ComplianceStatus.PASS
+    assert by_path["00280103"].compliance_status == ComplianceStatus.PASS
+
+    ds[0x001021C0] = DataElement(0x001021C0, "US", 9)
+    rows_bad = ElementValidatorService(mock_client).validate(ds, run_id="run-int-enum-bad", ciod=ciod)
+    by_path_bad = {r.attribute_path: r for r in rows_bad}
+    assert by_path_bad["001021C0"].compliance_status == ComplianceStatus.FAIL
+    assert "ENUMERATED_VALUE_VIOLATION" in by_path_bad["001021C0"].error_codes
