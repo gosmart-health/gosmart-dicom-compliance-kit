@@ -91,11 +91,33 @@ def test_image_quality_gate_grayscale_and_structural_defects() -> None:
     gray_res = gate.evaluate_frame(FrameInput(image_id="gray", pixels=flat_mid, bits_stored=12))
     assert gray_res.defect_codes == (DefectCode.UNIFORM_GRAY,)
 
-    # 4. WHITE_NOISE
+    # 4. WHITE_NOISE (8-bit, 12-bit unsigned stored, 12-bit signed stored, and 16-bit overflow stream)
     rng = np.random.default_rng(42)
     noise = rng.integers(0, 256, size=(128, 128), dtype=np.uint8)
     noise_res = gate.evaluate_frame(FrameInput(image_id="noise", pixels=noise, bits_stored=8))
     assert DefectCode.WHITE_NOISE in noise_res.defect_codes
+
+    noise_12u = rng.integers(0, 4096, size=(128, 128), dtype=np.uint16)
+    noise_12u_res = gate.evaluate_frame(
+        FrameInput(image_id="noise-12u", pixels=noise_12u, bits_allocated=16, bits_stored=12)
+    )
+    assert noise_12u_res.gate_status == GateStatus.BAD
+    assert DefectCode.WHITE_NOISE in noise_12u_res.defect_codes
+    assert noise_12u_res.metrics.msb_entropy is not None and noise_12u_res.metrics.msb_entropy > 7.2
+
+    noise_12s = rng.integers(-2048, 2048, size=(128, 128), dtype=np.int16)
+    noise_12s_res = gate.evaluate_frame(
+        FrameInput(image_id="noise-12s", pixels=noise_12s, bits_allocated=16, bits_stored=12)
+    )
+    assert noise_12s_res.gate_status == GateStatus.BAD
+    assert DefectCode.WHITE_NOISE in noise_12s_res.defect_codes
+
+    noise_overflow = rng.integers(0, 65536, size=(128, 128), dtype=np.uint16)
+    noise_overflow_res = gate.evaluate_frame(
+        FrameInput(image_id="noise-ovf", pixels=noise_overflow, bits_allocated=16, bits_stored=12)
+    )
+    assert noise_overflow_res.gate_status == GateStatus.BAD
+    assert DefectCode.WHITE_NOISE in noise_overflow_res.defect_codes
 
     # 5. HORIZONTAL_SYNC_ERROR (simulate row stride shear by +4 px per row on structured phantom)
     base = _smooth_phantom(128, 128).copy()
@@ -380,13 +402,15 @@ def test_series_boundary_aggregator_reclassifies_ct_edge_air_slices() -> None:
         )
 
     aggregated = aggregator.aggregate(raw_frames)
-    assert aggregated[0].defect_codes == (DefectCode.BOUNDARY_AIR_SLICE,)
-    assert aggregated[0].gate_status == GateStatus.SUSPECT
-    assert aggregated[5].defect_codes == (DefectCode.BOUNDARY_AIR_SLICE,)
+    assert aggregated[0].defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
+    assert aggregated[0].gate_status == GateStatus.BAD
+    assert aggregated[0].series_context_note is not None and "ALL_BLACK leading" in aggregated[0].series_context_note
+    assert aggregated[5].defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
+    assert aggregated[5].gate_status == GateStatus.BAD
     assert all(f.gate_status == GateStatus.GOOD for f in aggregated[1:5])
 
     summary = gate.summarize(aggregated)
     assert summary.total_evaluated == 6
     assert summary.good_count == 4
-    assert summary.suspect_count == 2
-    assert summary.bad_count == 0
+    assert summary.suspect_count == 0
+    assert summary.bad_count == 2

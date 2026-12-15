@@ -261,16 +261,24 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
     )
     assert (
         DefectCode.ALL_BLACK
-        in std_val.validate_file(by_id["PIX-08"], ValidationOptions(run_id="live-pix08"))
+        in std_val.validate_file(by_id["PIX-08a"], ValidationOptions(run_id="live-pix08a"))
+        .frame_assessments[0]
+        .defect_codes
+    )
+    assert (
+        DefectCode.ALL_WHITE
+        in std_val.validate_file(by_id["PIX-08b"], ValidationOptions(run_id="live-pix08b"))
         .frame_assessments[0]
         .defect_codes
     )
 
     pix09a = std_val.validate_batch(by_id["PIX-09a"], ValidationOptions(run_id="live-pix09a"))
-    assert pix09a.quality_gate_summary.bad_count == 0
-    assert pix09a.quality_gate_summary.suspect_count == 1
+    assert pix09a.quality_gate_summary.bad_count == 1
+    assert pix09a.quality_gate_summary.suspect_count == 0
     assert any(
-        DefectCode.BOUNDARY_AIR_SLICE in f.defect_codes for r in pix09a.file_results for f in r.frame_assessments
+        f.gate_status == GateStatus.BAD and f.defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
+        for r in pix09a.file_results
+        for f in r.frame_assessments
     )
 
     pix09b = std_val.validate_batch(by_id["PIX-09b"], ValidationOptions(run_id="live-pix09b"))

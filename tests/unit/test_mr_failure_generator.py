@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 
+import pydicom
 from models.dictionary import (
     CiodSpecification,
     ConditionExpr,
@@ -72,7 +73,8 @@ EXPECTED_EXTENDED_IDS = {
     "PIX-05",
     "PIX-06",
     "PIX-07",
-    "PIX-08",
+    "PIX-08a",
+    "PIX-08b",
     "PIX-09a",
     "PIX-09b",
 }
@@ -712,6 +714,10 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
         .frame_assessments[0]
         .defect_codes
     )
+    pix05_ds = pydicom.dcmread(by_id["PIX-05"])
+    assert int(pix05_ds.BitsStored) == 12
+    assert int(pix05_ds.HighBit) == 11
+    assert int(pix05_ds.pixel_array.max()) <= 4095
     assert (
         DefectCode.WHITE_NOISE
         in std_validator.validate_file(by_id["PIX-05"], ValidationOptions(run_id="pix05"))
@@ -730,19 +736,33 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
         .frame_assessments[0]
         .defect_codes
     )
+
+    pix08a_ds = pydicom.dcmread(by_id["PIX-08a"])
+    assert str(pix08a_ds.PhotometricInterpretation) == "MONOCHROME1"
+    assert 0x20500020 not in pix08a_ds
     assert (
         DefectCode.ALL_BLACK
-        in std_validator.validate_file(by_id["PIX-08"], ValidationOptions(run_id="pix08"))
+        in std_validator.validate_file(by_id["PIX-08a"], ValidationOptions(run_id="pix08a"))
+        .frame_assessments[0]
+        .defect_codes
+    )
+
+    pix08b_ds = pydicom.dcmread(by_id["PIX-08b"])
+    assert str(pix08b_ds.PhotometricInterpretation) == "MONOCHROME1"
+    assert 0x20500020 not in pix08b_ds
+    assert (
+        DefectCode.ALL_WHITE
+        in std_validator.validate_file(by_id["PIX-08b"], ValidationOptions(run_id="pix08b"))
         .frame_assessments[0]
         .defect_codes
     )
 
     series_edge = std_validator.validate_batch(by_id["PIX-09a"], ValidationOptions(run_id="pix09a"))
     assert series_edge.instances_evaluated == 5
-    assert series_edge.quality_gate_summary.bad_count == 0
-    assert series_edge.quality_gate_summary.suspect_count == 1
+    assert series_edge.quality_gate_summary.bad_count == 1
+    assert series_edge.quality_gate_summary.suspect_count == 0
     assert any(
-        DefectCode.BOUNDARY_AIR_SLICE in fr.defect_codes
+        fr.gate_status == GateStatus.BAD and fr.defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
         for res in series_edge.file_results
         for fr in res.frame_assessments
     )

@@ -46,11 +46,17 @@ def _part10_label(result: FileValidationResult) -> str:
     return "PASS"
 
 
-def _format_pixel_cell(result: FileValidationResult) -> str:
+def _format_pixel_cell(result: FileValidationResult) -> Text:
     summary = result.quality_gate_summary
     if summary.total_evaluated == 0:
-        return "N/A"
-    return f"G:{summary.good_count} S:{summary.suspect_count} B:{summary.bad_count}"
+        return Text("N/A", style="dim")
+    cell = Text()
+    cell.append(f"G:{summary.good_count}", style="green" if summary.good_count else "")
+    cell.append(" ")
+    cell.append(f"S:{summary.suspect_count}", style="bold yellow" if summary.suspect_count else "")
+    cell.append(" ")
+    cell.append(f"B:{summary.bad_count}", style="bold red" if summary.bad_count else "")
+    return cell
 
 
 def _format_uid(uid: str, *, max_len: int = 38) -> str:
@@ -99,6 +105,15 @@ def render_diagnosis_summary(
     warn_count = sum(1 for item in written_paths if item.status == InstanceStatus.WARN)
     error_count = sum(1 for item in written_paths if item.status == InstanceStatus.ERROR)
     total_frames = sum(r.quality_gate_summary.total_evaluated for r in results)
+    good_frames = sum(r.quality_gate_summary.good_count for r in results)
+    suspect_frames = sum(r.quality_gate_summary.suspect_count for r in results)
+    bad_frames = sum(r.quality_gate_summary.bad_count for r in results)
+
+    frames_summary = f"[bold]Frames:[/bold] {total_frames}"
+    if total_frames > 0:
+        suspect_part = f"[bold yellow]S:{suspect_frames}[/bold yellow]" if suspect_frames else f"S:{suspect_frames}"
+        bad_part = f"[bold red]B:{bad_frames}[/bold red]" if bad_frames else f"B:{bad_frames}"
+        frames_summary += f" ([green]G:{good_frames}[/green] {suspect_part} {bad_part})"
 
     overall_border = "red" if error_count > 0 else ("yellow" if warn_count > 0 else "green")
     header_lines = [
@@ -113,7 +128,7 @@ def render_diagnosis_summary(
         f"[green]OK: {ok_count}[/green]   "
         f"[yellow]WARN: {warn_count}[/yellow]   "
         f"[red]ERROR: {error_count}[/red]   "
-        f"[bold]Frames:[/bold] {total_frames}",
+        f"{frames_summary}",
     ]
     if diagnostic_log_path is not None:
         header_lines.append(f"[bold]Diagnostic Log:[/bold] {diagnostic_log_path}")

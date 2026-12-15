@@ -154,7 +154,8 @@ _PIXEL_HELP_BY_CODE: dict[DefectCode, str] = {
         "Align PlanarConfiguration (0028,0006) with the actual interleaved vs. planar PixelData layout."
     ),
     DefectCode.BOUNDARY_AIR_SLICE: (
-        "Inspect series stack ordering: uniform zero-variance slice detected in the interior of a multi-slice series."
+        "Benign leading/trailing edge air slice detected in a volumetric series; "
+        "confirm anatomical FOV coverage if unexpected."
     ),
 }
 
@@ -540,11 +541,25 @@ def _frame_to_diagnostic(file_name: str, frame: FrameAssessment) -> CompilerDiag
     defect_summary = ", ".join(c.value for c in frame.defect_codes) or frame.gate_status.value
     headline = f"Pixel gate {frame.gate_status.value} on frame #{frame.frame_index}: {defect_summary}"
 
+    is_mono1 = frame.photometric_interpretation.strip().upper() == "MONOCHROME1"
     help_parts: list[str] = []
     if frame.remediation_hint:
         help_parts.append(frame.remediation_hint)
     for defect in frame.defect_codes:
-        static_hint = _PIXEL_HELP_BY_CODE.get(defect)
+        if defect == DefectCode.BOUNDARY_AIR_SLICE and help_parts:
+            continue
+        if is_mono1 and defect == DefectCode.ALL_BLACK:
+            static_hint: str | None = (
+                "Inspect acquisition/export pipeline: all pixels are at maximum stored intensity under "
+                "MONOCHROME1 (inverted polarity renders black)."
+            )
+        elif is_mono1 and defect == DefectCode.ALL_WHITE:
+            static_hint = (
+                "Inspect acquisition/rescale parameters: all pixels are at minimum stored intensity under "
+                "MONOCHROME1 (inverted polarity renders white)."
+            )
+        else:
+            static_hint = _PIXEL_HELP_BY_CODE.get(defect)
         if static_hint and static_hint not in help_parts:
             help_parts.append(static_hint)
     if not help_parts:
@@ -552,10 +567,13 @@ def _frame_to_diagnostic(file_name: str, frame: FrameAssessment) -> CompilerDiag
             "Inspect decoded pixel array statistics, TransferSyntaxUID, and DICOM pixel header attributes."
         )
 
+    bits_label = frame.bits_stored if frame.bits_stored is not None else frame.bits_allocated
     metric_bits: list[str] = [
         f"decode={frame.decode_status.value}",
         f"gate={frame.gate_status.value}",
         f"size={frame.rows}x{frame.columns}",
+        f"bits={bits_label}",
+        f"photometric={frame.photometric_interpretation}",
     ]
     if frame.metrics.lag1_corr is not None:
         metric_bits.append(f"lag1_corr={frame.metrics.lag1_corr:.3f}")
@@ -617,7 +635,23 @@ def extract_diagnostics(
                 )
             )
 
-    diagnostics.sort(key=lambda d: (_SEVERITY_RANK[d.severity], d.file_name, d.stage, d.code, d.location))
+    def _priority_tier(diag: CompilerDiagnostic) -> int:
+        if diag.severity == DiagnosticSeverity.ERROR:
+            return 0
+        if diag.severity == DiagnosticSeverity.WARNING:
+            return 2 if diag.code == "STANDARD_ELEMENT_NOT_IN_IOD" else 1
+        return 3
+
+    diagnostics.sort(
+        key=lambda d: (
+            _priority_tier(d),
+            _SEVERITY_RANK[d.severity],
+            d.file_name,
+            d.stage,
+            d.code,
+            d.location,
+        )
+    )
     return tuple(diagnostics)
 
 

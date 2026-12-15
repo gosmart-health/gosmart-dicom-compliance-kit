@@ -180,7 +180,7 @@ Core validation services depend strictly on the `typing.Protocol` interface `Dic
    - Lag-1 spatial autocorrelation ($r_1 < 0.15$) + MSB/8-bit Shannon entropy ($> 7.2$ bits) -> `WHITE_NOISE`.
    - Active-row normalized 1D `rfft`/`irfft` cross-power peak ratio ($> 1.35$, $|\text{lag}| \ge 2$) -> `HORIZONTAL_SYNC_ERROR` + `row_shift_px` remediation hint.
    - 3-channel (`SamplesPerPixel == 3`) checks -> `PLANAR_CONFIG_MISMATCH`, `RGB_DECODED_AS_YBR`, `YBR_RAW_AS_RGB`, and `RGB_BGR_SWAP_SUSPECT` (`GateStatus.SUSPECT`; all other defects map to `GateStatus.BAD`; defect-free frames map to `GateStatus.GOOD`).
-3. **`SeriesBoundaryAggregatorService` (`service/pixel_gate_service.py`, `REQ-FUN-011`):** Sorts batch series results by `(SeriesInstanceUID, InstanceNumber, frame_index)` and downgrades isolated leading/trailing ($\le 2$ edge slices) `ALL_BLACK` frames in `CT`/`MR`/`PT` volumes with `GOOD` interior slices to `BOUNDARY_AIR_SLICE` warnings.
+3. **`SeriesBoundaryAggregatorService` (`service/pixel_gate_service.py`, `REQ-FUN-011`):** Sorts batch series results by `(SeriesInstanceUID, InstanceNumber, frame_index)` and annotates isolated leading/trailing ($\le 2$ edge slices) `ALL_BLACK` frames in `CT`/`MR`/`PT` volumes with `GOOD` interior slices using `BOUNDARY_AIR_SLICE` series context while keeping `GateStatus.BAD` (`error[ALL_BLACK]`).
 
 ### 4.4 Unified Ingest, Ephemeral `StorageManager`, Path Sandboxing & Inline CSV Reporting (`service`, `api`)
 

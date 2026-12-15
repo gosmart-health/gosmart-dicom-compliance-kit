@@ -903,7 +903,16 @@ class ElementValidatorService:
                 ):
                     status = ComplianceStatus.FAIL
                     code = f"MISSING_TYPE_{req_enum.value}"
-                    detail = f"Required Type {req_enum.value} attribute {_format_tag_parens(leaf_pattern)} is absent."
+                    cond_text = (rule.spec.conditional_statement or "").strip()
+                    if req_enum in (RequirementType.TYPE_1C, RequirementType.TYPE_2C) and cond_text:
+                        detail = (
+                            f"Required Type {req_enum.value} attribute {_format_tag_parens(leaf_pattern)} "
+                            f"is absent (condition met: {cond_text[:180]})."
+                        )
+                    else:
+                        detail = (
+                            f"Required Type {req_enum.value} attribute {_format_tag_parens(leaf_pattern)} is absent."
+                        )
                     rows.append(
                         ElementAssessment(
                             run_id=run_id,
@@ -1141,10 +1150,20 @@ class ElementValidatorService:
             if req_type == RequirementType.TYPE_1 or (
                 req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.MET
             ):
+                cond_text = (spec.conditional_statement or "").strip() if spec is not None else ""
+                if req_type == RequirementType.TYPE_1C and cond_text:
+                    empty_msg = (
+                        f"Type {req_type.value} attribute {_format_tag_parens(elem.tag)} "
+                        f"must have a non-empty value (condition met: {cond_text[:180]})."
+                    )
+                else:
+                    empty_msg = (
+                        f"Type {req_type.value} attribute {_format_tag_parens(elem.tag)} must have a non-empty value."
+                    )
                 flag(
                     ComplianceStatus.FAIL,
                     "EMPTY_TYPE_1_VALUE",
-                    f"Type {req_type.value} attribute {_format_tag_parens(elem.tag)} must have a non-empty value.",
+                    empty_msg,
                 )
             elif req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.CONDITIONAL_UNVERIFIED:
                 flag(

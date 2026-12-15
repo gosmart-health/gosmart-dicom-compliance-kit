@@ -245,15 +245,15 @@ def test_compliance_validator_batch_series_aggregation_and_batch_job_service(tmp
     assert batch_res.instances_evaluated == 6
     assert batch_res.part10_valid_count == 6
     assert batch_res.quality_gate_summary.total_evaluated == 6
-    assert batch_res.quality_gate_summary.bad_count == 0
-    assert batch_res.quality_gate_summary.suspect_count == 2
+    assert batch_res.quality_gate_summary.bad_count == 2
+    assert batch_res.quality_gate_summary.suspect_count == 0
     assert batch_res.quality_gate_summary.good_count == 4
 
     first_frame = batch_res.file_results[0].frame_assessments[0]
-    assert first_frame.gate_status == GateStatus.SUSPECT
-    assert DefectCode.BOUNDARY_AIR_SLICE in first_frame.defect_codes
+    assert first_frame.gate_status == GateStatus.BAD
+    assert first_frame.defect_codes == (DefectCode.UNIFORM_GRAY, DefectCode.BOUNDARY_AIR_SLICE)
     assert batch_res.csv_streams is not None
-    assert "BOUNDARY_AIR_SLICE" in (batch_res.csv_streams.pixel_csv or "")
+    assert "UNIFORM_GRAY;BOUNDARY_AIR_SLICE" in (batch_res.csv_streams.pixel_csv or "")
 
     # Exercise asynchronous BatchJobService coordinator
     job_service = BatchJobService(validator=validator, max_workers=2)

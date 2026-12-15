@@ -166,11 +166,11 @@ All extended scenarios below are **in scope** for thorough generation and verifi
 | **Stage 3: Element** | **ELM-10** | Standard element outside active MR CIOD (inject CT tag `(0018,0060) KVP`) | `STANDARD_ELEMENT_NOT_IN_IOD` (`WARN`). |
 | **Stage 3: Element** | **ELM-11** | Character set decode mismatch (non-Latin-1 bytes under `ISO_IR 100`) | `CHARSET_DECODE_ERROR` (`FAIL`). |
 | **Stage 4: Pixels** | **PIX-04** | Uniform gray flat field (constant mid-gray value `2048`) | `GateStatus.BAD`, `DefectCode.UNIFORM_GRAY`. |
-| **Stage 4: Pixels** | **PIX-05** | White noise / corrupted raw byte stream (high entropy, low spatial correlation) | `GateStatus.BAD`, `DefectCode.WHITE_NOISE`. |
+| **Stage 4: Pixels** | **PIX-05** | White noise / corrupted raw byte stream (12-bit stored uniform noise with full-range Window/Level; high top-8-bit entropy, low spatial correlation) | `GateStatus.BAD`, `DefectCode.WHITE_NOISE`. |
 | **Stage 4: Pixels** | **PIX-06** | Horizontal sync / row-stride skew (progressive row shift) | `GateStatus.BAD`, `DefectCode.HORIZONTAL_SYNC_ERROR` + stride hint. |
 | **Stage 4: Pixels** | **PIX-07** | Dimension / buffer-length mismatch (`Rows` or `Columns` modified without resizing `PixelData`) | `GateStatus.BAD`, `DefectCode.DIMENSION_MISMATCH`. |
-| **Stage 4: Pixels** | **PIX-08** | `MONOCHROME1` polarity inversion (`0` pixels → `ALL_WHITE`, `4095` → `ALL_BLACK`) | Polarity-correct `ALL_WHITE` / `ALL_BLACK`. |
-| **Stage 4: Series** | **PIX-09** | Multi-slice series (`>= 5` cloned slices from `sample-mr`): leading/trailing `ALL_BLACK` edge slice vs. interior `ALL_BLACK` dropout | Leading/trailing edge → `SUSPECT` (`BOUNDARY_AIR_SLICE`); interior slice → `BAD` (`ALL_BLACK`). |
+| **Stage 4: Pixels** | **PIX-08a / PIX-08b** | `MONOCHROME1` polarity inversion with conflicting `(2050,0020) PresentationLUTShape` removed (`PIX-08a`: `4095` → displayed black → `ALL_BLACK`; `PIX-08b`: `0` → displayed white → `ALL_WHITE`) | Polarity-correct `ALL_BLACK` (`PIX-08a`) and `ALL_WHITE` (`PIX-08b`). |
+| **Stage 4: Series** | **PIX-09a / PIX-09b** | Multi-slice series (`>= 5` cloned slices from `sample-mr`): leading `ALL_BLACK` edge slice (`PIX-09a`) vs. interior `ALL_BLACK` dropout (`PIX-09b`) | `PIX-09a` edge slice → remains `BAD` (`error[ALL_BLACK]` with `BOUNDARY_AIR_SLICE` context annotation, exit `1`); `PIX-09b` interior slice → remains `BAD` (`error[ALL_BLACK]`, exit `1`). |
 
 ---
 

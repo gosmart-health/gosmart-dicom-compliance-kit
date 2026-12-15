@@ -1044,6 +1044,7 @@ def test_whitespace_type1_empty_prose_type1c_and_zero_length_type2_2c_details() 
                     requirement_type="1C",
                     keyword="WindowWidth",
                     structured_condition=ConditionExpr(operator=ConditionOperator.TAG_PRESENT, tag="00281050"),
+                    conditional_statement="Required if Window Center (0028,1050) is present.",
                 ),
                 ElementRequirementSpec(
                     path="test-mod:00080005",
@@ -1103,6 +1104,7 @@ def test_whitespace_type1_empty_prose_type1c_and_zero_length_type2_2c_details() 
 
     assert by_path["00281051"].compliance_status == ComplianceStatus.FAIL
     assert "EMPTY_TYPE_1_VALUE" in by_path["00281051"].error_codes
+    assert "condition met: Required if Window Center (0028,1050) is present." in by_path["00281051"].finding_detail
 
     assert by_path["00080005"].compliance_status == ComplianceStatus.WARN
     assert by_path["00080005"].error_codes == ("CONDITIONAL_TYPE_1C_EMPTY",)
