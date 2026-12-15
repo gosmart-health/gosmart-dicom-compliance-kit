@@ -81,6 +81,8 @@ _VR_MAX_COMPONENT_LENGTH: Final[dict[str, int]] = {
 }
 
 _BULK_BINARY_VRS: Final[frozenset[str]] = frozenset({"OB", "OD", "OF", "OL", "OV", "OW", "UN"})
+_NUMERIC_BINARY_VRS: Final[frozenset[str]] = frozenset({"AT", "FD", "FL", "SL", "SS", "SV", "UL", "US", "UV"})
+_INTEGER_VRS: Final[frozenset[str]] = frozenset({"IS", "SL", "SS", "SV", "UL", "US", "UV"})
 _SINGLE_VALUED_TEXT_VRS: Final[frozenset[str]] = frozenset({"LT", "ST", "UT", "UR"})
 
 _REGEX_DA: Final[re.Pattern[str]] = re.compile(r"^\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$")
@@ -96,6 +98,20 @@ _REGEX_CS: Final[re.Pattern[str]] = re.compile(r"^[A-Z0-9_ ]+$")
 _REGEX_UI: Final[re.Pattern[str]] = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
 _REGEX_VM_RANGE: Final[re.Pattern[str]] = re.compile(r"^(\d+)(?:-(\d+)?(n)?)?$", re.IGNORECASE)
 _SQ_INDEX_SUFFIX: Final[re.Pattern[str]] = re.compile(r"\[\d+\]$")
+_REGEX_HEX_INT_TOKEN: Final[re.Pattern[str]] = re.compile(r"^[0-9A-F]{2,8}H$")
+_REGEX_DEC_INT_TOKEN: Final[re.Pattern[str]] = re.compile(r"^[+-]?\d+$")
+
+
+def _normalize_domain_value(raw: str, vr: str) -> str:
+    """Normalize a domain token or element value for membership comparison (handles hex/zero-padded ints)."""
+    cleaned = raw.strip()
+    if vr in _INTEGER_VRS:
+        upper = cleaned.upper()
+        if _REGEX_HEX_INT_TOKEN.match(upper):
+            return str(int(upper[:-1], 16))
+        if _REGEX_DEC_INT_TOKEN.match(cleaned):
+            return str(int(cleaned))
+    return cleaned
 
 
 @dataclass(frozen=True, slots=True)
@@ -981,8 +997,9 @@ class ElementValidatorService:
                 unmapped_detail,
             )
 
-        # 2. Type 1 / Type 1C non-empty value check (REQ-FUN-005)
-        if elem.is_empty:
+        # 2. Type 1 / Type 1C non-empty value check & Type 2 / 2C zero-length clarity (REQ-FUN-005)
+        effectively_empty = self._is_effectively_empty(elem, actual_vr)
+        if effectively_empty:
             if req_type == RequirementType.TYPE_1 or (
                 req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.MET
             ):
@@ -993,10 +1010,14 @@ class ElementValidatorService:
                 )
             elif req_type == RequirementType.TYPE_1C and cond_eval == ConditionEval.CONDITIONAL_UNVERIFIED:
                 flag(
-                    ComplianceStatus.CONDITIONAL_UNVERIFIED,
+                    ComplianceStatus.WARN,
                     "CONDITIONAL_TYPE_1C_EMPTY",
                     "Type 1C attribute is present with zero length under an unverified prose condition.",
                 )
+            elif elem.is_empty and req_type == RequirementType.TYPE_2:
+                details.append("Present with zero-length value (permitted for Type 2).")
+            elif elem.is_empty and req_type == RequirementType.TYPE_2C and cond_eval == ConditionEval.MET:
+                details.append("Present with zero-length value (permitted for Type 2C when condition is MET).")
 
         # 3. Normative VR check with polymorphic resolution (REQ-FUN-006)
         allowed_vrs = self._resolve_allowed_vrs(elem_hex, dict_entry, root_dataset)
@@ -1029,6 +1050,7 @@ class ElementValidatorService:
             if dict_entry is not None:
                 self._validate_domains_and_cid(
                     elem=elem,
+                    vr=vr_for_checks,
                     dict_entry=dict_entry,
                     cid_cache=cid_cache,
                     flag=flag,
@@ -1222,16 +1244,19 @@ class ElementValidatorService:
         self,
         *,
         elem: DataElement,
+        vr: str,
         dict_entry: ElementDictionaryEntry,
         cid_cache: dict[str, ContextGroupSpecification | None],
         flag: Any,
     ) -> None:
         if elem.VR != "SQ":
+            effective_vr = (vr or elem.VR or "").strip().upper()
             str_vals = [str(c).strip() for c in self._extract_components(elem, elem.VR) if str(c).strip()]
             if dict_entry.enumerated_values:
                 allowed_enum = {v.strip() for v in dict_entry.enumerated_values}
+                allowed_enum_norm = {_normalize_domain_value(v, effective_vr) for v in allowed_enum}
                 for val in str_vals:
-                    if val not in allowed_enum:
+                    if _normalize_domain_value(val, effective_vr) not in allowed_enum_norm:
                         flag(
                             ComplianceStatus.FAIL,
                             "ENUMERATED_VALUE_VIOLATION",
@@ -1239,8 +1264,9 @@ class ElementValidatorService:
                         )
             elif dict_entry.defined_terms:
                 allowed_dt = {v.strip() for v in dict_entry.defined_terms}
+                allowed_dt_norm = {_normalize_domain_value(v, effective_vr) for v in allowed_dt}
                 for val in str_vals:
-                    if val not in allowed_dt:
+                    if _normalize_domain_value(val, effective_vr) not in allowed_dt_norm:
                         flag(
                             ComplianceStatus.WARN,
                             "NON_STANDARD_DEFINED_TERM",
@@ -1451,6 +1477,24 @@ class ElementValidatorService:
         if high_str:
             return low <= actual_vm <= int(high_str)
         return actual_vm >= low
+
+    @staticmethod
+    def _is_effectively_empty(elem: DataElement, vr: str) -> bool:
+        """Return True if an element is empty or contains only whitespace/null-padding string components."""
+        if elem.is_empty:
+            return True
+        if vr == "SQ" or vr in _BULK_BINARY_VRS or vr in _NUMERIC_BINARY_VRS:
+            return False
+        components = ElementValidatorService._extract_components(elem, vr)
+        if not components:
+            return True
+        for comp in components:
+            if isinstance(comp, bytes):
+                if comp.strip(b" \x00"):
+                    return False
+            elif str(comp).strip(" \x00"):
+                return False
+        return True
 
     @staticmethod
     def _extract_components(elem: DataElement, vr: str) -> list[Any]:

@@ -244,9 +244,12 @@ def generate_mr_failure_corpus(
     )
 
     def _mut_mod04(ds: FileDataset) -> None:
-        # Inject trigger for Contrast/Bolus while omitting conditional ContrastBolusRoute (Type 3/2C) & StartTime
-        ds.ContrastBolusAgent = "GADOLINIUM"
-        _safe_delete(ds, 0x00181040, 0x00181042, 0x00181048)
+        # 1. Trigger MR Image Type 2C (0018,0082) InversionTime via ScanningSequence='IR' and omit it
+        ds.ScanningSequence = "IR"
+        _safe_delete(ds, 0x00180082)
+        # 2. Populate Conditional module Contrast/Bolus via (0018,1040) while omitting Type 2 (0018,0010)
+        ds.ContrastBolusRoute = "IV"
+        _safe_delete(ds, 0x00180010)
 
     emit_single(
         scenario_id="MOD-04",
@@ -256,20 +259,22 @@ def generate_mr_failure_corpus(
         source_path=im1,
         mutate_fn=_mut_mod04,
         mutation_summary=(
-            "Added (0018,0010) ContrastBolusAgent='GADOLINIUM' while removing conditional Contrast/Bolus attributes "
-            "(0018,1040)/(0018,1048)."
+            "Set (0018,0020) ScanningSequence='IR' while omitting Type 2C (0018,0082) InversionTime, and populated "
+            "Conditional Contrast/Bolus module with (0018,1040) ContrastBolusRoute='IV' while omitting required "
+            "Type 2 (0018,0010) ContrastBolusAgent."
         ),
         expected_stage="Stage 2 (IOD) & Stage 3 (Element)",
-        expected_codes=("MISSING_TYPE_2C",),
+        expected_codes=("MISSING_TYPE_2C", "MISSING_TYPE_2"),
         expected_live_notes=(
-            "Live ds.gosmart.health MR CIOD currently provides prose-only Contrast/Bolus conditions "
-            "(evaluated as CONDITIONAL_UNVERIFIED); offline structured ConditionExpr catalog evaluates MET -> FAIL."
+            "Stage 2 flags Contrast/Bolus FAIL (partially populated conditional module missing Type 2); "
+            "Stage 3 flags MISSING_TYPE_2C on (0018,0082) InversionTime and MISSING_TYPE_2 on (0018,0010)."
         ),
     )
 
     def _mut_mod05a(ds: FileDataset) -> None:
-        ds.ImageType = ["DERIVED", "SECONDARY"]
-        _safe_delete(ds, 0x00080023)
+        if 0x00281050 not in ds or ds[0x00281050].is_empty:
+            ds.WindowCenter = "1070"
+        _safe_delete(ds, 0x00281051)
 
     emit_single(
         scenario_id="MOD-05a",
@@ -278,18 +283,22 @@ def generate_mr_failure_corpus(
         filename="core_05a_mod05_type1c_met_absent.dcm",
         source_path=im1,
         mutate_fn=_mut_mod05a,
-        mutation_summary="Set ImageType=['DERIVED','SECONDARY'] and omitted Type 1C (0008,0023) ContentDate.",
+        mutation_summary=(
+            "Kept (0028,1050) WindowCenter populated and omitted Type 1C (0028,1051) WindowWidth "
+            "(VOI LUT condition MET)."
+        ),
         expected_stage="Stage 3 (Element)",
         expected_codes=("MISSING_TYPE_1C",),
         expected_live_notes=(
-            "Live ds.gosmart.health MR CIOD currently provides prose-only Type 1C conditions "
-            "(CONDITIONAL_UNVERIFIED); offline structured ConditionExpr evaluates MET -> FAIL (MISSING_TYPE_1C)."
+            "VOI LUT Type 1C (0028,1051) WindowWidth structured condition (TAG_PRESENT 00281050) evaluates "
+            "MET -> FAIL (MISSING_TYPE_1C)."
         ),
     )
 
     def _mut_mod05b(ds: FileDataset) -> None:
-        ds.ImageType = ["DERIVED", "SECONDARY"]
-        ds[0x00080023] = DataElement(0x00080023, "DA", "")
+        if 0x00281050 not in ds or ds[0x00281050].is_empty:
+            ds.WindowCenter = "1070"
+        ds[0x00281051] = DataElement(0x00281051, "DS", "")
 
     emit_single(
         scenario_id="MOD-05b",
@@ -298,18 +307,24 @@ def generate_mr_failure_corpus(
         filename="core_05b_mod05_type1c_met_empty.dcm",
         source_path=im1,
         mutate_fn=_mut_mod05b,
-        mutation_summary="Set ImageType=['DERIVED','SECONDARY'] and left Type 1C (0008,0023) ContentDate empty.",
+        mutation_summary=(
+            "Kept (0028,1050) WindowCenter populated and set Type 1C (0028,1051) WindowWidth to empty string "
+            "(VOI LUT condition MET)."
+        ),
         expected_stage="Stage 3 (Element)",
         expected_codes=("EMPTY_TYPE_1_VALUE",),
         expected_live_notes=(
-            "Live ds.gosmart.health MR CIOD currently provides prose-only Type 1C conditions "
-            "(CONDITIONAL_TYPE_1C_EMPTY / CONDITIONAL_UNVERIFIED); offline structured catalog evaluates MET -> FAIL."
+            "VOI LUT Type 1C (0028,1051) WindowWidth structured condition (TAG_PRESENT 00281050) evaluates "
+            "MET with zero-length value -> FAIL (EMPTY_TYPE_1_VALUE)."
         ),
     )
 
     def _mut_mod05c(ds: FileDataset) -> None:
-        ds.ImageType = ["ORIGINAL", "PRIMARY", "M_SE"]
-        _safe_delete(ds, 0x00080023)
+        _safe_delete(ds, 0x00281050, 0x00281051)
+        lut_item = Dataset()
+        lut_item[0x00283002] = DataElement(0x00283002, "US", [256, 0, 8])
+        lut_item[0x00283006] = DataElement(0x00283006, "OW", bytes(512))
+        ds.VOILUTSequence = DicomSequence([lut_item])
 
     emit_single(
         scenario_id="MOD-05c",
@@ -318,10 +333,16 @@ def generate_mr_failure_corpus(
         filename="core_05c_mod05_type1c_not_met_control.dcm",
         source_path=im1,
         mutate_fn=_mut_mod05c,
-        mutation_summary="Control case: ImageType=['ORIGINAL','PRIMARY','M_SE'] (condition NOT_MET) with 1C omitted.",
+        mutation_summary=(
+            "Control case: omitted (0028,1050) WindowCenter and (0028,1051) WindowWidth while populating valid "
+            "(0028,3010) VOILUTSequence so WindowWidth/WindowCenter Type 1C conditions evaluate NOT_MET."
+        ),
         expected_stage="Stage 3 (Element)",
         expected_codes=(),
-        expected_live_notes="Passes with ConditionEval.NOT_MET when structured condition is present.",
+        expected_live_notes=(
+            "Passes cleanly: (0028,1050) WindowCenter and (0028,1051) WindowWidth evaluate NOT_MET while "
+            "(0028,3010) VOILUTSequence evaluates MET and is valid."
+        ),
     )
 
     emit_single(
@@ -349,6 +370,9 @@ def generate_mr_failure_corpus(
         mutation_summary="Control case: Type 2 element (0008,0020) StudyDate present with zero-length value.",
         expected_stage="Stage 3 (Element)",
         expected_codes=(),
+        expected_live_notes=(
+            "Passes with explicit element.csv finding_detail: 'Present with zero-length value (permitted for Type 2).'"
+        ),
     )
 
     # B. Data Element Level

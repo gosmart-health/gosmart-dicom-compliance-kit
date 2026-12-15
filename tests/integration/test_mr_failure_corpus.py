@@ -76,32 +76,56 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
         std_val.validate_file(by_id["MOD-03"], ValidationOptions(run_id="live-mod03"))
     )
 
-    # Live dictionary currently uses prose-only conditional statements on MR Image -> must flag CONDITIONAL_UNVERIFIED
+    # Live dictionary returns structured conditions for InversionTime (2C) & VOI LUT (1C) + Stage 2 Contrast/Bolus FAIL
     mod04 = std_val.validate_file(by_id["MOD-04"], ValidationOptions(run_id="live-mod04"))
     assert any(
-        r.container_name == "Contrast/Bolus" and r.compliance_status == ComplianceStatus.CONDITIONAL_UNVERIFIED
+        r.container_name == "Contrast/Bolus" and r.compliance_status == ComplianceStatus.FAIL
         for r in mod04.iod_assessments
+    )
+    assert any(
+        r.attribute_path == "00180082"
+        and r.compliance_status == ComplianceStatus.FAIL
+        and "MISSING_TYPE_2C" in r.error_codes
+        for r in mod04.element_assessments
+    )
+    assert any(
+        r.attribute_path == "00180010"
+        and r.compliance_status == ComplianceStatus.FAIL
+        and "MISSING_TYPE_2" in r.error_codes
+        for r in mod04.element_assessments
     )
 
     mod05a = std_val.validate_file(by_id["MOD-05a"], ValidationOptions(run_id="live-mod05a"))
     assert any(
-        r.attribute_path == "00080023" and r.compliance_status == ComplianceStatus.CONDITIONAL_UNVERIFIED
+        r.attribute_path == "00281051"
+        and r.compliance_status == ComplianceStatus.FAIL
+        and "MISSING_TYPE_1C" in r.error_codes
         for r in mod05a.element_assessments
     )
+
     mod05b = std_val.validate_file(by_id["MOD-05b"], ValidationOptions(run_id="live-mod05b"))
     assert any(
-        r.attribute_path == "00080023" and r.compliance_status == ComplianceStatus.CONDITIONAL_UNVERIFIED
+        r.attribute_path == "00281051"
+        and r.compliance_status == ComplianceStatus.FAIL
+        and "EMPTY_TYPE_1_VALUE" in r.error_codes
         for r in mod05b.element_assessments
+    )
+
+    mod05c = std_val.validate_file(by_id["MOD-05c"], ValidationOptions(run_id="live-mod05c"))
+    assert not any(r.compliance_status == ComplianceStatus.FAIL for r in mod05c.element_assessments)
+    assert not any(
+        r.module_or_macro == "VOI LUT" and r.compliance_status == ComplianceStatus.CONDITIONAL_UNVERIFIED
+        for r in mod05c.element_assessments
     )
 
     assert "MISSING_TYPE_2" in _elem_codes(
         std_val.validate_file(by_id["MOD-06a"], ValidationOptions(run_id="live-mod06a"))
     )
     mod06b = std_val.validate_file(by_id["MOD-06b"], ValidationOptions(run_id="live-mod06b"))
-    assert not any(
-        r.attribute_path == "00080020" and r.compliance_status == ComplianceStatus.FAIL
-        for r in mod06b.element_assessments
-    )
+    mod06b_sd = next(r for r in mod06b.element_assessments if r.attribute_path == "00080020")
+    assert mod06b_sd.compliance_status == ComplianceStatus.PASS
+    assert mod06b_sd.error_codes == ()
+    assert mod06b_sd.finding_detail == "Present with zero-length value (permitted for Type 2)."
 
     # 3. Core: Element, PatientName Policy & Sequence scenarios
     assert "VR_MISMATCH" in _elem_codes(std_val.validate_file(by_id["ELM-01"], ValidationOptions(run_id="live-elm01")))

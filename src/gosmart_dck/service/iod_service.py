@@ -475,6 +475,12 @@ class IodValidatorService:
                 return ComplianceStatus.PASS, f"Conditional {container_label} condition is MET and present."
             if cond_eval == ConditionEval.NOT_MET:
                 return ComplianceStatus.PASS, f"Conditional {container_label} condition is NOT_MET."
+            if present and missing_required > 0:
+                return (
+                    ComplianceStatus.FAIL,
+                    f"Conditional {container_label} is populated in dataset and missing "
+                    f"{missing_required} required Type 1/2 attribute(s).",
+                )
             presence_note = "present" if present else "not present"
             return (
                 ComplianceStatus.CONDITIONAL_UNVERIFIED,
