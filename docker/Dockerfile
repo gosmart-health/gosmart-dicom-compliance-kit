@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ==============================================================================
 FROM python:3.14-slim-bookworm AS runtime
 
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=0.2.0
 ARG VCS_REF=unknown
 
 LABEL org.opencontainers.image.title="GoSmart DICOM Compliance Kit" \

@@ -9,7 +9,7 @@ from gosmart_dck.main import app
 
 
 def test_package_version() -> None:
-    assert __version__ == "0.1.1"
+    assert __version__ == "0.2.0"
 
 
 def test_app_metadata() -> None:

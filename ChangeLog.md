@@ -12,6 +12,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### Added
+
+- **Docker & Multi-Arch Release Support (`docker/`):**
+  - Added multi-stage `docker/Dockerfile`, `docker/docker-compose.yaml`, `docker/release.sh`, `docker/release.ps1`, and `docker/README.md` for non-root container builds and multi-architecture publishing (`#7`).
+- **CLI Visibility & Diagnostic Prioritization (`src/gosmart_dck/cli/`):**
+  - Added `--patient-name-policy` CLI override (`standard` vs. `strict`) and kept `info[PN_EXTENDED_CHECK_SKIPPED]` visible in non-verbose console output and `element.csv` `finding_detail` (`#38`).
+  - Added aggregate frame gate breakdown (`G/S/B`) to the Rich summary panel and color-highlighted non-zero `S:` / `B:` cells in the per-file table (`#52`).
+  - Added `bits=` and `photometric=` metadata plus polarity-aware help text for `MONOCHROME1` `ALL_BLACK` and `ALL_WHITE` diagnostics (`#47`, `#52`).
+- **Expanded MR Failure Corpus Fixtures (`tests/harness/mr_failure_generator.py`):**
+  - Split `MONOCHROME1` polarity verification into explicit `PIX-08a` (`4095` → `ALL_BLACK`) and `PIX-08b` (`0` → `ALL_WHITE`) fixtures with conflicting inherited `(2050,0020) PresentationLUTShape = 'IDENTITY'` removed (`#47`, `#52`).
+  - Added JSON schema IDE mapping for generated failure fixture manifests.
+
+### Changed
+
+- **Stage 2 & Stage 3 Conditional, Emptiness, and Domain Validation (`src/gosmart_dck/service/`):**
+  - Hardened Stage 2 Conditional (`C`) module evaluation so partially populated conditional modules missing required Type `1`/`2` elements fail Stage 2 (`#12`, `#51`).
+  - Rejected whitespace-only string values on Type `1` / active Type `1C` elements (`EMPTY_TYPE_1_VALUE`), emitted `CONDITIONAL_TYPE_1C_EMPTY` warnings for empty Type `1C` elements under unverified prose conditions, recorded explicit zero-length `PASS` finding details for Type `2` elements, and included met conditional statement text in failing Type `1C`/`2C` `finding_detail` (`#12`–`#17`, `#51`, `#52`).
+  - Added conservative PS3.3 Enumerated Values / Defined Terms fallback extraction from module-level `ElementRequirementSpec.description` with integer/hex normalization and zero-PHI `[REDACTED]` masking in `finding_detail` (`#38`, `#50`).
+- **Stage 4 Pixel Gate & Series Boundary Aggregation (`src/gosmart_dck/service/pixel_gate_service.py`):**
+  - Made `ImageQualityGateService` `msb_entropy` calculation bit-depth-aware (top 8 stored bits for `1 <= BitsStored < 16` when pixel values fit within `BitsStored`, falling back to upper byte `>> 8` for 16-bit or overflowed/byte-swapped streams) and updated `PIX-05` to viewer-compatible 12-bit MR encoding with full-range `WindowCenter`/`WindowWidth` (`#44`, `#52`).
+  - Preserved underlying `ALL_BLACK` / `UNIFORM_GRAY` defect codes and explicit context text when `SeriesBoundaryAggregatorService` downgrades leading/trailing edge air slices to `GateStatus.SUSPECT` (`BOUNDARY_AIR_SLICE;ALL_BLACK`, `REQ-FUN-011`), fixed contradictory `BOUNDARY_AIR_SLICE` static help text, and prioritized high-signal Stage 4 / Part-10 / IOD warnings ahead of bulk `STANDARD_ELEMENT_NOT_IN_IOD` warnings (`#48`, `#52`).
+- **Packaging & Dependencies:**
+  - Pinned `gosmart-models` source to GitHub `main` branch in `pyproject.toml` / `uv.lock` and stripped ANSI escape sequences in CLI `--help`/`--version` unit test assertions.
+  - Updated project version to `0.2.0` across `pyproject.toml`, `gosmart_dck.__version__`, `uv.lock`, `docker/`, `docs/zensical/docs/index.md`, and regulatory design documents (`docs/design/`).
+
 ## [0.1.1] - 2026-12-11
 
 ### Added
