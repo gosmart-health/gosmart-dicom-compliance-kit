@@ -422,7 +422,18 @@ class ImageQualityGateService:
             lag1_corr = round(float(np.sum(dx * dx_next) / denom), 4)
 
             if not is_color and pixels.dtype in (np.uint16, np.int16):
-                msb = (pixels.view(np.uint16) >> 8).astype(np.uint8)
+                raw_u16 = pixels.view(np.uint16)
+                bs = item.bits_stored
+                fits_stored = False
+                if bs is not None and 1 <= bs < 16:
+                    if np.issubdtype(pixels.dtype, np.signedinteger):
+                        half = 1 << (bs - 1)
+                        pmin, pmax = int(pixels.min()), int(pixels.max())
+                        fits_stored = (pmin >= -half and pmax < half) or (pmin >= 0 and pmax < (1 << bs))
+                    else:
+                        fits_stored = int(raw_u16.max()) < (1 << bs)
+                shift = max(bs - 8, 0) if (fits_stored and bs is not None) else 8
+                msb = ((raw_u16 >> shift) & 0xFF).astype(np.uint8)
             else:
                 msb = np.clip(luma, 0.0, 255.0).astype(np.uint8)
             counts = np.bincount(msb.ravel(), minlength=256)
@@ -574,15 +585,23 @@ class SeriesBoundaryAggregatorService:
                 is_edge_black = pos < leading_black or pos >= (n_frames - trailing_black)
                 if can_reclassify_edges and is_edge_black and interior_has_good and not interior_has_black:
                     edge_label = "leading" if pos < leading_black else "trailing"
+                    primary_label = frame.defect_codes[0].value if frame.defect_codes else DefectCode.ALL_BLACK.value
+                    merged_defects = (
+                        DefectCode.BOUNDARY_AIR_SLICE,
+                        *(code for code in frame.defect_codes if code != DefectCode.BOUNDARY_AIR_SLICE),
+                    )
                     updated_by_index[orig_idx] = frame.model_copy(
                         update={
                             "gate_status": GateStatus.SUSPECT,
-                            "defect_codes": (DefectCode.BOUNDARY_AIR_SLICE,),
+                            "defect_codes": merged_defects,
                             "series_context_note": (
-                                f"Benign {edge_label} boundary air slice ({pos + 1}/{n_frames}) "
-                                f"in {modality} series with GOOD interior slices."
+                                f"Benign {edge_label} boundary air slice ({pos + 1}/{n_frames}) is {primary_label} "
+                                f"in {modality} series with GOOD interior slices (downgraded from BAD to SUSPECT)."
                             ),
-                            "remediation_hint": "Edge slice outside scanned FOV; verify anatomical coverage if needed.",
+                            "remediation_hint": (
+                                f"Edge slice is {primary_label} (likely air outside scanned FOV); "
+                                "verify anatomical coverage if needed."
+                            ),
                         }
                     )
                 else:

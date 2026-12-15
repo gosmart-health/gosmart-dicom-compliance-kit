@@ -1041,3 +1041,160 @@ def test_cli_patient_name_policy_flag_csv_visibility_and_non_verbose_info_notice
     assert pn_std[idx_std["error_codes"]] == ""
     assert "INFO[PN_EXTENDED_CHECK_SKIPPED]" in pn_std[idx_std["finding_detail"]]
     assert "Yamada" not in pn_std[idx_std["finding_detail"]]
+
+
+def test_cli_prioritizes_boundary_air_slice_warning_and_formats_monochrome1_diagnostics(
+    tmp_path: Path,
+) -> None:
+    from pydicom.dataelem import DataElement
+
+    series_dir = tmp_path / "series_edge"
+    out_dir = tmp_path / "out_series"
+    extra_tags = [
+        (0x00080021, "DA", "20260101"),
+        (0x00080022, "DA", "20260101"),
+        (0x00080023, "DA", "20260101"),
+        (0x00080031, "TM", "120000"),
+        (0x00080032, "TM", "120000"),
+        (0x00080033, "TM", "120000"),
+        (0x00080070, "LO", "GoSmart"),
+        (0x00080080, "LO", "TestClinic"),
+        (0x00081030, "LO", "StudyDesc"),
+        (0x0008103E, "LO", "SeriesDesc"),
+        (0x00081090, "LO", "ModelX"),
+        (0x00180015, "CS", "ABDOMEN"),
+        (0x00180050, "DS", "5.0"),
+        (0x00181020, "LO", "SW1"),
+    ]
+    for idx in range(1, 6):
+        slice_path = _write_synthetic_ct(
+            series_dir / f"slice_{idx:02d}.dcm",
+            sop_instance_uid=f"1.2.840.113619.2.55.3.700.{idx}",
+            series_uid="1.2.840.113619.2.55.3.700",
+            instance_number=idx,
+            all_black=(idx == 1),
+        )
+        ds = pydicom.dcmread(slice_path)
+        for tag_int, vr, val in extra_tags:
+            ds.add(DataElement(tag_int, vr, val))
+        ds.save_as(slice_path)
+
+    cfg = Settings(_env_file=None)  # type: ignore[call-arg]
+    validator = ComplianceValidator(dictionary_client=_make_mock_ct_client(), settings=cfg)
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+
+    code = execute_cli_validation(
+        input_folder=series_dir,
+        output_folder=out_dir,
+        verbose=False,
+        settings=cfg,
+        validator=validator,
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_buf, force_terminal=False, width=160),
+        err_console=Console(file=err_buf, force_terminal=False, width=160),
+    )
+
+    assert code == 0
+    console_text = out_buf.getvalue()
+    log_text = (out_dir / "gosmart_dck_diagnostics.log").read_text(encoding="utf-8")
+
+    # Summary panel exposes frame gate breakdown (G/S/B)
+    assert "Frames: 5 (G:4 S:1 B:0)" in console_text
+
+    # Stage 4 warning[BOUNDARY_AIR_SLICE] (retaining ALL_BLACK context) appears BEFORE bulk out-of-IOD warnings
+    for rendered in (console_text, log_text):
+        pos_air = rendered.find("warning[BOUNDARY_AIR_SLICE]")
+        pos_ood = rendered.find("warning[STANDARD_ELEMENT_NOT_IN_IOD]")
+        assert pos_air != -1
+        assert pos_ood != -1
+        assert pos_air < pos_ood
+        assert "BOUNDARY_AIR_SLICE, ALL_BLACK" in rendered
+        assert "is ALL_BLACK" in " ".join(rendered.split())
+        assert "interior of a multi-slice series" not in rendered
+
+    # Also verify high-signal warnings (e.g., MISSING_PART10_PREAMBLE) sort ahead of bulk out-of-IOD warnings
+    hdrless_path = _write_synthetic_ct(
+        tmp_path / "headerless_many_warns.dcm",
+        sop_instance_uid="1.2.840.113619.2.55.3.702.1",
+        headerless=True,
+    )
+    ds_hl = pydicom.dcmread(hdrless_path, force=True)
+    for tag_int, vr, val in extra_tags:
+        ds_hl.add(DataElement(tag_int, vr, val))
+    pydicom.dcmwrite(hdrless_path, ds_hl, implicit_vr=True, little_endian=True, enforce_file_format=False)
+    out_hl = io.StringIO()
+    code_hl = execute_cli_validation(
+        input_file=hdrless_path,
+        output_folder=tmp_path / "out_hl",
+        verbose=False,
+        settings=cfg,
+        validator=validator,
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_hl, force_terminal=False, width=160),
+        err_console=Console(file=io.StringIO(), force_terminal=False, width=160),
+    )
+    assert code_hl == 0
+    hl_text = out_hl.getvalue()
+    assert hl_text.find("warning[MISSING_PART10_PREAMBLE]") < hl_text.find("warning[STANDARD_ELEMENT_NOT_IN_IOD]")
+
+    # Polarity-aware MONOCHROME1 diagnostic wording for ALL_BLACK and ALL_WHITE
+    mono_black_path = _write_synthetic_ct(
+        tmp_path / "mono1_black.dcm",
+        sop_instance_uid="1.2.840.113619.2.55.3.701.1",
+    )
+    ds_mb = pydicom.dcmread(mono_black_path)
+    ds_mb.PhotometricInterpretation = "MONOCHROME1"
+    ds_mb.BitsStored = 12
+    ds_mb.HighBit = 11
+    ds_mb.PixelRepresentation = 0
+    ds_mb.PixelData = np.full((64, 64), 4095, dtype=np.uint16).tobytes()
+    ds_mb.save_as(mono_black_path)
+
+    out_mb = io.StringIO()
+    code_mb = execute_cli_validation(
+        input_file=mono_black_path,
+        output_folder=tmp_path / "out_mb",
+        settings=cfg,
+        validator=validator,
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_mb, force_terminal=False, width=160),
+        err_console=Console(file=io.StringIO(), force_terminal=False, width=160),
+    )
+    assert code_mb == 1
+    mb_text = " ".join(out_mb.getvalue().split())
+    mb_log = (tmp_path / "out_mb" / "gosmart_dck_diagnostics.log").read_text(encoding="utf-8")
+    for rendered_mb in (mb_text, mb_log):
+        assert "error[ALL_BLACK]" in rendered_mb
+        assert "photometric=MONOCHROME1" in rendered_mb
+        assert "maximum stored intensity under MONOCHROME1" in rendered_mb
+
+    mono_white_path = _write_synthetic_ct(
+        tmp_path / "mono1_white.dcm",
+        sop_instance_uid="1.2.840.113619.2.55.3.701.2",
+    )
+    ds_mw = pydicom.dcmread(mono_white_path)
+    ds_mw.PhotometricInterpretation = "MONOCHROME1"
+    ds_mw.BitsStored = 12
+    ds_mw.HighBit = 11
+    ds_mw.PixelRepresentation = 0
+    ds_mw.PixelData = np.zeros((64, 64), dtype=np.uint16).tobytes()
+    ds_mw.save_as(mono_white_path)
+
+    out_mw = io.StringIO()
+    code_mw = execute_cli_validation(
+        input_file=mono_white_path,
+        output_folder=tmp_path / "out_mw",
+        settings=cfg,
+        validator=validator,
+        report_writer=CsvReportWriterService(settings=cfg),
+        console=Console(file=out_mw, force_terminal=False, width=160),
+        err_console=Console(file=io.StringIO(), force_terminal=False, width=160),
+    )
+    assert code_mw == 1
+    mw_text = " ".join(out_mw.getvalue().split())
+    mw_log = (tmp_path / "out_mw" / "gosmart_dck_diagnostics.log").read_text(encoding="utf-8")
+    for rendered_mw in (mw_text, mw_log):
+        assert "error[ALL_WHITE]" in rendered_mw
+        assert "photometric=MONOCHROME1" in rendered_mw
+        assert "minimum stored intensity under MONOCHROME1" in rendered_mw

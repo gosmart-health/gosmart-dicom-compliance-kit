@@ -251,9 +251,9 @@ def test_compliance_validator_batch_series_aggregation_and_batch_job_service(tmp
 
     first_frame = batch_res.file_results[0].frame_assessments[0]
     assert first_frame.gate_status == GateStatus.SUSPECT
-    assert DefectCode.BOUNDARY_AIR_SLICE in first_frame.defect_codes
+    assert first_frame.defect_codes == (DefectCode.BOUNDARY_AIR_SLICE, DefectCode.UNIFORM_GRAY)
     assert batch_res.csv_streams is not None
-    assert "BOUNDARY_AIR_SLICE" in (batch_res.csv_streams.pixel_csv or "")
+    assert "BOUNDARY_AIR_SLICE;UNIFORM_GRAY" in (batch_res.csv_streams.pixel_csv or "")
 
     # Exercise asynchronous BatchJobService coordinator
     job_service = BatchJobService(validator=validator, max_workers=2)

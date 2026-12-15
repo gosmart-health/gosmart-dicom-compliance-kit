@@ -825,11 +825,15 @@ def generate_mr_failure_corpus(
     )
 
     def _mut_pix05(ds: FileDataset) -> None:
-        ds.BitsStored = 16
-        ds.HighBit = 15
         rng = np.random.default_rng(42)
-        noise = rng.integers(0, 65536, size=(int(ds.Rows), int(ds.Columns)), dtype=np.uint16)
+        noise = rng.integers(0, 4096, size=(int(ds.Rows), int(ds.Columns)), dtype=np.uint16)
         ds.PixelData = noise.tobytes()
+        slope = float(getattr(ds, "RescaleSlope", 1.0) or 1.0)
+        intercept = float(getattr(ds, "RescaleIntercept", 0.0) or 0.0)
+        full_width = max(round(4095.0 * slope), 1)
+        full_center = round(intercept + full_width / 2.0)
+        ds.WindowCenter = str(full_center)
+        ds.WindowWidth = str(full_width)
 
     emit_single(
         scenario_id="PIX-05",
@@ -838,7 +842,10 @@ def generate_mr_failure_corpus(
         filename="ext_14_pix05_white_noise.dcm",
         source_path=im1,
         mutate_fn=_mut_pix05,
-        mutation_summary="Replaced PixelData with 16-bit uniform random noise (BitsStored=16, HighBit=15).",
+        mutation_summary=(
+            "Replaced PixelData with 12-bit uniform random noise (BitsStored=12, HighBit=11, "
+            "full-range WindowCenter/WindowWidth)."
+        ),
         expected_stage="Stage 4 (Pixel Gate)",
         expected_codes=("WHITE_NOISE",),
     )
@@ -877,22 +884,52 @@ def generate_mr_failure_corpus(
         expected_codes=("DIMENSION_MISMATCH",),
     )
 
-    def _mut_pix08(ds: FileDataset) -> None:
+    def _mut_pix08a(ds: FileDataset) -> None:
         ds.PhotometricInterpretation = "MONOCHROME1"
+        _safe_delete(ds, 0x20500020)  # Remove PresentationLUTShape='IDENTITY' so MONOCHROME1 polarity applies
         ds.PixelData = _build_all_white_pixels(ds)
 
     emit_single(
-        scenario_id="PIX-08",
+        scenario_id="PIX-08a",
         tier="extended",
         category="pixel",
-        filename="ext_17_pix08_monochrome1_all_black.dcm",
+        filename="ext_17a_pix08_monochrome1_all_black.dcm",
         source_path=im1,
-        mutate_fn=_mut_pix08,
+        mutate_fn=_mut_pix08a,
         mutation_summary=(
-            "Set PhotometricInterpretation='MONOCHROME1' with constant 4095 pixels (inverted -> ALL_BLACK)."
+            "Set PhotometricInterpretation='MONOCHROME1' (removed conflicting PresentationLUTShape='IDENTITY') "
+            "with constant 4095 pixels (inverted polarity -> displayed black -> ALL_BLACK)."
         ),
         expected_stage="Stage 4 (Pixel Gate)",
         expected_codes=("ALL_BLACK",),
+        expected_live_notes=(
+            "Under MONOCHROME1 without PresentationLUTShape='IDENTITY', max stored value 4095 renders ALL BLACK (0) "
+            "in DICOM viewers and triggers error[ALL_BLACK] in Stage 4."
+        ),
+    )
+
+    def _mut_pix08b(ds: FileDataset) -> None:
+        ds.PhotometricInterpretation = "MONOCHROME1"
+        _safe_delete(ds, 0x20500020)  # Remove PresentationLUTShape='IDENTITY' so MONOCHROME1 polarity applies
+        ds.PixelData = _build_all_black_pixels(ds)
+
+    emit_single(
+        scenario_id="PIX-08b",
+        tier="extended",
+        category="pixel",
+        filename="ext_17b_pix08_monochrome1_all_white.dcm",
+        source_path=im1,
+        mutate_fn=_mut_pix08b,
+        mutation_summary=(
+            "Set PhotometricInterpretation='MONOCHROME1' (removed conflicting PresentationLUTShape='IDENTITY') "
+            "with constant 0 pixels (inverted polarity -> displayed white -> ALL_WHITE)."
+        ),
+        expected_stage="Stage 4 (Pixel Gate)",
+        expected_codes=("ALL_WHITE",),
+        expected_live_notes=(
+            "Under MONOCHROME1 without PresentationLUTShape='IDENTITY', min stored value 0 renders ALL WHITE (255) "
+            "in DICOM viewers and triggers error[ALL_WHITE] in Stage 4."
+        ),
     )
 
     # Multi-slice series (PIX-09a edge air slice; PIX-09b interior dropout)
@@ -906,6 +943,7 @@ def generate_mr_failure_corpus(
         black_slice_pos: int,
         expected: tuple[str, ...],
         summary: str,
+        expected_live_notes: str = "",
     ) -> None:
         series_uid = f"{_SERIES_UID_PREFIX}.{series_idx}"
         series_dir = resolved_output / dir_name
@@ -932,6 +970,7 @@ def generate_mr_failure_corpus(
                 mutation_summary=summary,
                 expected_stage="Stage 4 (Series Pixel Gate)",
                 expected_codes=expected,
+                expected_live_notes=expected_live_notes,
             )
         )
 
@@ -940,9 +979,15 @@ def generate_mr_failure_corpus(
         dir_name="ext_18_pix09a_series_edge_air",
         series_idx=1,
         black_slice_pos=1,
-        expected=("BOUNDARY_AIR_SLICE",),
+        expected=("BOUNDARY_AIR_SLICE", "ALL_BLACK"),
         summary=(
-            "5-slice MR series where leading edge slice #1 is ALL_BLACK -> upgrades to SUSPECT (BOUNDARY_AIR_SLICE)."
+            "5-slice MR series where leading edge slice #1 is ALL_BLACK -> downgraded from BAD to SUSPECT "
+            "(BOUNDARY_AIR_SLICE, retaining ALL_BLACK context)."
+        ),
+        expected_live_notes=(
+            "Benign leading-edge air-slice scenario (contrast with PIX-09b interior slice #3): slice #1 is "
+            "downgraded to GateStatus=SUSPECT (warning[BOUNDARY_AIR_SLICE] with ALL_BLACK retained in defect_codes, "
+            "series_context_note, console, and log; CLI exit code 0)."
         ),
     )
     emit_series(
@@ -952,6 +997,10 @@ def generate_mr_failure_corpus(
         black_slice_pos=3,
         expected=("ALL_BLACK",),
         summary="5-slice MR series where interior slice #3 is ALL_BLACK -> remains BAD (ALL_BLACK).",
+        expected_live_notes=(
+            "Interior slice dropout scenario (contrast with PIX-09a edge slice #1): slice #3 remains "
+            "GateStatus=BAD (error[ALL_BLACK], CLI exit code 1)."
+        ),
     )
 
     source_hashes_after = _snapshot_source_hashes(resolved_sample)
