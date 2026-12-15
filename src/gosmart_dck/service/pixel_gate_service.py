@@ -585,23 +585,22 @@ class SeriesBoundaryAggregatorService:
                 is_edge_black = pos < leading_black or pos >= (n_frames - trailing_black)
                 if can_reclassify_edges and is_edge_black and interior_has_good and not interior_has_black:
                     edge_label = "leading" if pos < leading_black else "trailing"
-                    merged_defects = (
-                        (*frame.defect_codes, DefectCode.BOUNDARY_AIR_SLICE)
-                        if DefectCode.BOUNDARY_AIR_SLICE not in frame.defect_codes
-                        else frame.defect_codes
-                    )
                     primary_label = frame.defect_codes[0].value if frame.defect_codes else DefectCode.ALL_BLACK.value
+                    merged_defects = (
+                        DefectCode.BOUNDARY_AIR_SLICE,
+                        *(code for code in frame.defect_codes if code != DefectCode.BOUNDARY_AIR_SLICE),
+                    )
                     updated_by_index[orig_idx] = frame.model_copy(
                         update={
-                            "gate_status": GateStatus.BAD,
+                            "gate_status": GateStatus.SUSPECT,
                             "defect_codes": merged_defects,
                             "series_context_note": (
-                                f"{primary_label} {edge_label} boundary air slice ({pos + 1}/{n_frames}) "
-                                f"in {modality} series with GOOD interior slices."
+                                f"Benign {edge_label} boundary air slice ({pos + 1}/{n_frames}) is {primary_label} "
+                                f"in {modality} series with GOOD interior slices (downgraded from BAD to SUSPECT)."
                             ),
                             "remediation_hint": (
-                                "Verify detector exposure or window/level bounds; edge slice may be air outside "
-                                "scanned FOV—confirm anatomical coverage."
+                                f"Edge slice is {primary_label} (likely air outside scanned FOV); "
+                                "verify anatomical coverage if needed."
                             ),
                         }
                     )

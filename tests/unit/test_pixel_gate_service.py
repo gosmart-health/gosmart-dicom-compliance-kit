@@ -402,15 +402,15 @@ def test_series_boundary_aggregator_reclassifies_ct_edge_air_slices() -> None:
         )
 
     aggregated = aggregator.aggregate(raw_frames)
-    assert aggregated[0].defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
-    assert aggregated[0].gate_status == GateStatus.BAD
-    assert aggregated[0].series_context_note is not None and "ALL_BLACK leading" in aggregated[0].series_context_note
-    assert aggregated[5].defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
-    assert aggregated[5].gate_status == GateStatus.BAD
+    assert aggregated[0].defect_codes == (DefectCode.BOUNDARY_AIR_SLICE, DefectCode.ALL_BLACK)
+    assert aggregated[0].gate_status == GateStatus.SUSPECT
+    assert aggregated[0].series_context_note is not None and "is ALL_BLACK" in aggregated[0].series_context_note
+    assert aggregated[5].defect_codes == (DefectCode.BOUNDARY_AIR_SLICE, DefectCode.ALL_BLACK)
+    assert aggregated[5].gate_status == GateStatus.SUSPECT
     assert all(f.gate_status == GateStatus.GOOD for f in aggregated[1:5])
 
     summary = gate.summarize(aggregated)
     assert summary.total_evaluated == 6
     assert summary.good_count == 4
-    assert summary.suspect_count == 0
-    assert summary.bad_count == 2
+    assert summary.suspect_count == 2
+    assert summary.bad_count == 0

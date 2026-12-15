@@ -759,10 +759,11 @@ def test_offline_detection_covers_all_core_and_extended_failure_scenarios(tmp_pa
 
     series_edge = std_validator.validate_batch(by_id["PIX-09a"], ValidationOptions(run_id="pix09a"))
     assert series_edge.instances_evaluated == 5
-    assert series_edge.quality_gate_summary.bad_count == 1
-    assert series_edge.quality_gate_summary.suspect_count == 0
+    assert series_edge.quality_gate_summary.bad_count == 0
+    assert series_edge.quality_gate_summary.suspect_count == 1
     assert any(
-        fr.gate_status == GateStatus.BAD and fr.defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
+        fr.gate_status == GateStatus.SUSPECT
+        and fr.defect_codes == (DefectCode.BOUNDARY_AIR_SLICE, DefectCode.ALL_BLACK)
         for res in series_edge.file_results
         for fr in res.frame_assessments
     )

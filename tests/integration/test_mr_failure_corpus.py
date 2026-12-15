@@ -273,10 +273,10 @@ def test_live_sample_mr_baseline_and_core_extended_corpus(
     )
 
     pix09a = std_val.validate_batch(by_id["PIX-09a"], ValidationOptions(run_id="live-pix09a"))
-    assert pix09a.quality_gate_summary.bad_count == 1
-    assert pix09a.quality_gate_summary.suspect_count == 0
+    assert pix09a.quality_gate_summary.bad_count == 0
+    assert pix09a.quality_gate_summary.suspect_count == 1
     assert any(
-        f.gate_status == GateStatus.BAD and f.defect_codes == (DefectCode.ALL_BLACK, DefectCode.BOUNDARY_AIR_SLICE)
+        f.gate_status == GateStatus.SUSPECT and f.defect_codes == (DefectCode.BOUNDARY_AIR_SLICE, DefectCode.ALL_BLACK)
         for r in pix09a.file_results
         for f in r.frame_assessments
     )

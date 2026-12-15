@@ -542,10 +542,15 @@ def _frame_to_diagnostic(file_name: str, frame: FrameAssessment) -> CompilerDiag
     headline = f"Pixel gate {frame.gate_status.value} on frame #{frame.frame_index}: {defect_summary}"
 
     is_mono1 = frame.photometric_interpretation.strip().upper() == "MONOCHROME1"
+    is_boundary_suspect = (
+        frame.gate_status == GateStatus.SUSPECT and DefectCode.BOUNDARY_AIR_SLICE in frame.defect_codes
+    )
     help_parts: list[str] = []
     if frame.remediation_hint:
         help_parts.append(frame.remediation_hint)
     for defect in frame.defect_codes:
+        if is_boundary_suspect and help_parts:
+            continue
         if defect == DefectCode.BOUNDARY_AIR_SLICE and help_parts:
             continue
         if is_mono1 and defect == DefectCode.ALL_BLACK:

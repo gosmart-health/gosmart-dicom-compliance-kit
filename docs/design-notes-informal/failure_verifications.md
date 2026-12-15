@@ -170,7 +170,7 @@ All extended scenarios below are **in scope** for thorough generation and verifi
 | **Stage 4: Pixels** | **PIX-06** | Horizontal sync / row-stride skew (progressive row shift) | `GateStatus.BAD`, `DefectCode.HORIZONTAL_SYNC_ERROR` + stride hint. |
 | **Stage 4: Pixels** | **PIX-07** | Dimension / buffer-length mismatch (`Rows` or `Columns` modified without resizing `PixelData`) | `GateStatus.BAD`, `DefectCode.DIMENSION_MISMATCH`. |
 | **Stage 4: Pixels** | **PIX-08a / PIX-08b** | `MONOCHROME1` polarity inversion with conflicting `(2050,0020) PresentationLUTShape` removed (`PIX-08a`: `4095` → displayed black → `ALL_BLACK`; `PIX-08b`: `0` → displayed white → `ALL_WHITE`) | Polarity-correct `ALL_BLACK` (`PIX-08a`) and `ALL_WHITE` (`PIX-08b`). |
-| **Stage 4: Series** | **PIX-09a / PIX-09b** | Multi-slice series (`>= 5` cloned slices from `sample-mr`): leading `ALL_BLACK` edge slice (`PIX-09a`) vs. interior `ALL_BLACK` dropout (`PIX-09b`) | `PIX-09a` edge slice → remains `BAD` (`error[ALL_BLACK]` with `BOUNDARY_AIR_SLICE` context annotation, exit `1`); `PIX-09b` interior slice → remains `BAD` (`error[ALL_BLACK]`, exit `1`). |
+| **Stage 4: Series** | **PIX-09a / PIX-09b** | Multi-slice series (`>= 5` cloned slices from `sample-mr`): leading `ALL_BLACK` edge slice (`PIX-09a`) vs. interior `ALL_BLACK` dropout (`PIX-09b`) | `PIX-09a` edge slice → downgraded to `SUSPECT` (`warning[BOUNDARY_AIR_SLICE]` preserving `ALL_BLACK` in `defect_codes` & notes, exit `0`); `PIX-09b` interior slice → remains `BAD` (`error[ALL_BLACK]`, exit `1`). |
 
 ---
 

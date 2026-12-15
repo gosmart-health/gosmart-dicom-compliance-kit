@@ -1095,22 +1095,22 @@ def test_cli_prioritizes_boundary_air_slice_warning_and_formats_monochrome1_diag
         err_console=Console(file=err_buf, force_terminal=False, width=160),
     )
 
-    assert code == 1
+    assert code == 0
     console_text = out_buf.getvalue()
     log_text = (out_dir / "gosmart_dck_diagnostics.log").read_text(encoding="utf-8")
 
     # Summary panel exposes frame gate breakdown (G/S/B)
-    assert "Frames: 5 (G:4 S:0 B:1)" in console_text
+    assert "Frames: 5 (G:4 S:1 B:0)" in console_text
 
-    # Stage 4 error[ALL_BLACK] with BOUNDARY_AIR_SLICE annotation appears BEFORE bulk out-of-IOD warnings
+    # Stage 4 warning[BOUNDARY_AIR_SLICE] (retaining ALL_BLACK context) appears BEFORE bulk out-of-IOD warnings
     for rendered in (console_text, log_text):
-        pos_err = rendered.find("error[ALL_BLACK]")
+        pos_air = rendered.find("warning[BOUNDARY_AIR_SLICE]")
         pos_ood = rendered.find("warning[STANDARD_ELEMENT_NOT_IN_IOD]")
-        assert pos_err != -1
+        assert pos_air != -1
         assert pos_ood != -1
-        assert pos_err < pos_ood
-        assert "BOUNDARY_AIR_SLICE" in rendered
-        assert "ALL_BLACK leading boundary air slice" in " ".join(rendered.split())
+        assert pos_air < pos_ood
+        assert "BOUNDARY_AIR_SLICE, ALL_BLACK" in rendered
+        assert "is ALL_BLACK" in " ".join(rendered.split())
         assert "interior of a multi-slice series" not in rendered
 
     # Also verify high-signal warnings (e.g., MISSING_PART10_PREAMBLE) sort ahead of bulk out-of-IOD warnings

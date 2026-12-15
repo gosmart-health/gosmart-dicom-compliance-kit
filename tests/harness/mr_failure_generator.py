@@ -979,15 +979,15 @@ def generate_mr_failure_corpus(
         dir_name="ext_18_pix09a_series_edge_air",
         series_idx=1,
         black_slice_pos=1,
-        expected=("ALL_BLACK", "BOUNDARY_AIR_SLICE"),
+        expected=("BOUNDARY_AIR_SLICE", "ALL_BLACK"),
         summary=(
-            "5-slice MR series where leading edge slice #1 is ALL_BLACK -> remains BAD (ALL_BLACK) "
-            "with BOUNDARY_AIR_SLICE series context annotation."
+            "5-slice MR series where leading edge slice #1 is ALL_BLACK -> downgraded from BAD to SUSPECT "
+            "(BOUNDARY_AIR_SLICE, retaining ALL_BLACK context)."
         ),
         expected_live_notes=(
-            "Leading-edge ALL_BLACK slice scenario (contrast with PIX-09b interior slice #3): slice #1 remains "
-            "GateStatus=BAD (error[ALL_BLACK], CLI exit code 1) and is annotated with BOUNDARY_AIR_SLICE context "
-            "in console, gosmart_dck_diagnostics.log, and pixel.csv."
+            "Benign leading-edge air-slice scenario (contrast with PIX-09b interior slice #3): slice #1 is "
+            "downgraded to GateStatus=SUSPECT (warning[BOUNDARY_AIR_SLICE] with ALL_BLACK retained in defect_codes, "
+            "series_context_note, console, and log; CLI exit code 0)."
         ),
     )
     emit_series(
